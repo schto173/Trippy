@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v1';
+  const KEY = 'trip-demo-v2';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -49,7 +49,7 @@
     const bring = (item, qty, category, assignee_id, done = 0) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note: null });
     bring('Raclette machine', null, 'gear', 1); bring('Raclette cheese', '1 kg', 'food', 1); bring('Board games', null, 'gear', 4, 1);
     bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1); bring('Sledges', '2', 'gear', 3);
-    bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3);
+    bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3); bring('Coffee & tea', null, 'food', null); bring('Bluetooth speaker', null, 'gear', 1, 1);
     return st;
   }
 
@@ -136,6 +136,30 @@
     return out;
   }
 
+  function fakeBrainstorm({ text = '' }) {
+    const parts = text.split(/(?:[.!?\n]+|\b(?:and then|and also|also|maybe|oh and|und|et puis)\b)/i).map(x => x && x.trim()).filter(x => x && x.length > 3);
+    return parts.slice(0, 6).map(p => fakeIdea({ text: p }));
+  }
+  const NEEDS = [
+    [/sled|rodel|luge/i, [['Sledges', '2', 'gear'], ['Waterproof gloves', 'everyone', 'gear'], ['Dog towels', '4', 'dogs']]],
+    [/walk|hike|lake|wander/i, [['Thermos with tea', '2', 'gear'], ['Dog leashes & poop bags', null, 'dogs'], ['Head torch', '1', 'gear']]],
+    [/snowshoe|ski/i, [['Ski goggles / sunglasses', null, 'gear'], ['Snacks for the trail', null, 'food']]],
+    [/raclette/i, [['Raclette cheese', '1 kg', 'food'], ['Small potatoes', '1.5 kg', 'food'], ['Ham & salami', '400 g', 'food'], ['Cornichons', '1 jar', 'food']]],
+    [/pasta/i, [['Pasta', '800 g', 'food'], ['Passata', '2 jars', 'food'], ['Parmesan', '200 g', 'food']]],
+    [/fondue/i, [['Gruyère & Vacherin', '800 g', 'food'], ['Baguettes', '3', 'food']]],
+    [/drive|travel/i, [['Snow chains', null, 'gear'], ['Dog car blanket', null, 'dogs']]],
+  ];
+  function fakeBringFromPlan() {
+    const have = new Set(st.bring.map(b => b.item.toLowerCase()));
+    const out = [];
+    for (const s of st.schedule) for (const [re, list] of NEEDS) if (re.test(s.title)) for (const [item, qty, category] of list) {
+      if (have.has(item.toLowerCase())) continue;
+      have.add(item.toLowerCase());
+      out.push({ item, qty, category, assignee_id: null, note: `for ${s.title}` });
+    }
+    return out;
+  }
+
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
     ['PATCH', /^\/api\/trip$/, (b) => { st.trip_name = b.trip_name; }],
@@ -170,6 +194,8 @@
     ['DELETE', /^\/api\/bring\/(\d+)$/, (b, id) => { st.bring = st.bring.filter(x => x.id !== id); }],
     ['POST', /^\/api\/checkin$/, (b) => { Object.assign(find(st.members, 1), { checkin_text: b.text || null, checkin_lat: b.lat ?? 47.903, checkin_lng: b.lng ?? 8.106, checkin_at: stamp(0) }); }],
     ['POST', /^\/api\/ai\/idea$/, async (b) => { await wait(900); return fakeIdea(b); }],
+    ['POST', /^\/api\/ai\/brainstorm$/, async (b) => { await wait(1100); return { ideas: fakeBrainstorm(b) }; }],
+    ['POST', /^\/api\/ai\/bring-from-plan$/, async () => { await wait(1000); return { items: fakeBringFromPlan() }; }],
     ['POST', /^\/api\/ai\/shopping$/, async (b) => { await wait(800); return { items: fakeShopping(b) }; }],
     ['POST', /^\/api\/ai\/bring$/, async (b) => { await wait(700); return { items: fakeBring(b) }; }],
     ['POST', /^\/api\/ai\/plan$/, async (b) => { await wait(1000); return { items: fakePlan(b) }; }],

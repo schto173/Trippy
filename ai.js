@@ -168,6 +168,62 @@ export async function extractIdea({ url, text, stays = [] }) {
   };
 }
 
+/** Free brainstorm (often dictated, rambling) -> several idea drafts. */
+export async function brainstorm({ text, stays = [] }) {
+  const ai = await glmJson(
+    `${IDEA_SYSTEM.split('Reply with JSON only:')[0]}
+The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
+Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","place":"searchable place or null","stay":"stay name or null","dogs":"yes|no|unknown","weather":"any|dry|snow"}]}`,
+    text,
+  );
+  const out = [];
+  for (const i of (ai.ideas || []).slice(0, 8)) {
+    if (!i?.title) continue;
+    const coords = i.place ? await geocode(i.place) : null;
+    const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
+    out.push({
+      kind: ['activity', 'restaurant', 'food'].includes(i.kind) ? i.kind : 'activity',
+      title: String(i.title).slice(0, 80), description: i.description || '', url: null, place: i.place || null,
+      lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: null, cost: null,
+      dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
+    });
+  }
+  return out;
+}
+
+const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** Planned activities + meals -> things to bring or buy that are not on the list yet. */
+export async function bringFromPlan({ schedule = [], ideas = [], bring = [], people = 4 }) {
+  const planned = schedule.filter(s => s.kind === 'activity' || s.kind === 'meal');
+  if (!planned.length) return [];
+  const lines = planned.map(s => {
+    const i = ideas.find(x => x.id === s.idea_id);
+    return `#${s.id} ${s.kind}: ${s.title}${i?.description ? ` (${i.description})` : ''}`;
+  });
+  const ai = await glmJson(
+    `A group of ${people} friends with 2 dogs goes on a winter trip with self-catering holiday rentals.
+For each planned item, list what the group must bring or buy (gear, clothing, dog stuff, ingredients for cooking meals). Restaurants need nothing.
+Skip things every rental has (plates, pots, salt, towels). Max 25 items total, merge duplicates.
+Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","for":"#id of the planned item"}]}`,
+    `Already on the list: ${bring.map(b => b.item).join(', ') || 'nothing'}\nPlanned:\n${lines.join('\n')}`,
+  );
+  const have = new Set(bring.map(b => norm(b.item)));
+  const out = [];
+  for (const i of ai.items || []) {
+    if (!i?.item || have.has(norm(i.item))) continue;
+    have.add(norm(i.item));
+    const src = planned.find(s => `#${s.id}` === String(i.for).trim() || s.id === Number(String(i.for).replace('#', '')));
+    out.push({
+      item: String(i.item).slice(0, 80), qty: i.qty ? String(i.qty).slice(0, 40) : null,
+      category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
+      assignee_id: null, note: src ? `for ${src.title}`.slice(0, 80) : null,
+    });
+  }
+  return out;
+}
+
 /** Dish -> shopping list items for N people. */
 export async function shoppingList({ dish, people = 4 }) {
   const ai = await glmJson(

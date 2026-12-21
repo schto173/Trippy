@@ -29,3 +29,49 @@ test('extractIdea fails clearly without API key', async () => {
   delete process.env.GLM_API_KEY;
   await assert.rejects(extractIdea({ text: 'sledging' }), /not configured/);
 });
+
+const mockGlm = reply => {
+  process.env.GLM_API_KEY = 'test';
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('nominatim')) return new Response('[]');
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply) } }] }));
+  };
+  return () => { globalThis.fetch = orig; delete process.env.GLM_API_KEY; };
+};
+
+test('bringFromPlan skips items already on the list and links the source', async () => {
+  const { bringFromPlan } = await import('../ai.js');
+  const restore = mockGlm({ items: [
+    { item: 'Sledges', qty: '2', category: 'gear', for: '#5' },
+    { item: 'raclette cheese!', category: 'food', for: '#6' },
+    { item: 'Dog towels', category: 'dogs', for: '#5' },
+    { item: 'Dog Towels', category: 'dogs', for: '#5' },
+  ] });
+  try {
+    const items = await bringFromPlan({
+      schedule: [{ id: 5, kind: 'activity', title: 'Sledging' }, { id: 6, kind: 'meal', title: 'Raclette' }, { id: 7, kind: 'downtime', title: 'Nap' }],
+      bring: [{ item: 'Raclette cheese' }],
+    });
+    assert.deepEqual(items.map(i => [i.item, i.note]), [['Sledges', 'for Sledging'], ['Dog towels', 'for Sledging']]);
+  } finally { restore(); }
+});
+
+test('bringFromPlan with nothing planned does not call AI', async () => {
+  const { bringFromPlan } = await import('../ai.js');
+  assert.deepEqual(await bringFromPlan({ schedule: [{ id: 1, kind: 'downtime', title: 'Nap' }] }), []);
+});
+
+test('brainstorm splits into ideas and normalises fields', async () => {
+  const { brainstorm } = await import('../ai.js');
+  const restore = mockGlm({ ideas: [
+    { kind: 'activity', title: 'Sledging', dogs: 'yes' },
+    { kind: 'weird', title: 'Cheese farm', dogs: 'maybe', weather: 'rain' },
+    { description: 'no title, dropped' },
+  ] });
+  try {
+    const ideas = await brainstorm({ text: 'uh sledging, and maybe a cheese farm', stays: [] });
+    assert.equal(ideas.length, 2);
+    assert.deepEqual([ideas[1].kind, ideas[1].dogs, ideas[1].weather], ['activity', 'unknown', 'any']);
+  } finally { restore(); }
+});

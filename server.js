@@ -88,6 +88,15 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     if (!url && !text) throw new Error('Paste a link or say something');
     return ai.extractIdea({ url, text, stays: db.state().stays });
   }));
+  app.post('/api/ai/brainstorm', wrap(async req => {
+    const text = String(req.body?.text || '').trim();
+    if (!text) throw new Error('Say or type something first');
+    return { ideas: await ai.brainstorm({ text, stays: db.state().stays }) };
+  }));
+  app.post('/api/ai/bring-from-plan', wrap(async () => {
+    const s = db.state();
+    return { items: await ai.bringFromPlan({ ...s, people: s.members.length || 4 }) };
+  }));
   app.post('/api/ai/shopping', wrap(async req => ({ items: await ai.shoppingList(req.body || {}) })));
   app.post('/api/ai/bring', wrap(async req => ({ items: await ai.parseBring({ text: req.body.text, members: db.state().members }) })));
   app.post('/api/ai/plan', wrap(async req => ({ items: await ai.suggestPlan({ ...db.state(), date: req.body.date }) })));
