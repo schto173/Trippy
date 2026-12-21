@@ -1,0 +1,23 @@
+services:
+  trip-planner:
+    build: .
+    image: trip-planner:latest
+    container_name: trip-planner
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - /srv/docker/trip-planner/data:/data
+    networks:
+      - traefik_default
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik_default
+      - traefik.http.routers.trip-planner.rule=Host(`trip.tome.lu`)
+      - traefik.http.routers.trip-planner.entrypoints=websecure
+      - traefik.http.routers.trip-planner.tls=true
+      - traefik.http.routers.trip-planner.tls.certresolver=letsencrypt
+      - traefik.http.services.trip-planner.loadbalancer.server.port=3000
+
+networks:
+  traefik_default:
+    external: true

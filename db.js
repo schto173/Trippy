@@ -1,0 +1,159 @@
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS stays (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, address TEXT, lat REAL, lng REAL,
+  start_date TEXT, end_date TEXT
+);
+CREATE TABLE IF NOT EXISTS members (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, emoji TEXT, token TEXT NOT NULL,
+  checkin_text TEXT, checkin_lat REAL, checkin_lng REAL, checkin_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ideas (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'activity', title TEXT NOT NULL, description TEXT,
+  url TEXT, place TEXT, lat REAL, lng REAL, stay_id INTEGER, duration TEXT, cost TEXT,
+  dogs TEXT DEFAULT 'unknown', weather TEXT DEFAULT 'any', created_by INTEGER,
+  created_at TEXT DEFAULT (datetime('now')), archived INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS votes (
+  idea_id INTEGER NOT NULL, member_id INTEGER NOT NULL, value INTEGER DEFAULT 0, star INTEGER DEFAULT 0,
+  PRIMARY KEY (idea_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS schedule (
+  id INTEGER PRIMARY KEY, date TEXT NOT NULL, slot TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'activity',
+  title TEXT NOT NULL, idea_id INTEGER, note TEXT, cook_id INTEGER, participants TEXT DEFAULT '[]',
+  created_by INTEGER
+);
+CREATE TABLE IF NOT EXISTS bring (
+  id INTEGER PRIMARY KEY, item TEXT NOT NULL, qty TEXT, category TEXT DEFAULT 'other',
+  assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
+);`;
+
+const IDEA_FIELDS = ['kind', 'title', 'description', 'url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
+const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
+const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note'];
+const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
+
+const pick = (obj, fields) => {
+  const out = {};
+  for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f] === '' ? null : obj[f];
+  if (out.participants !== undefined && typeof out.participants !== 'string') out.participants = JSON.stringify(out.participants || []);
+  if (out.done !== undefined) out.done = out.done ? 1 : 0;
+  return out;
+};
+
+export function openDb(path = ':memory:') {
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Black Forest & Vosges');
+    db.prepare('INSERT INTO stays (name) VALUES (?), (?)').run('Black Forest Airbnb', 'Vosges Airbnb');
+  }
+
+  const insert = (table, data) => {
+    const keys = Object.keys(data);
+    const sql = `INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`;
+    return Number(db.prepare(sql).run(...keys.map(k => data[k])).lastInsertRowid);
+  };
+  const update = (table, id, data) => {
+    const keys = Object.keys(data);
+    if (!keys.length) return;
+    db.prepare(`UPDATE ${table} SET ${keys.map(k => `${k} = ?`).join(',')} WHERE id = ?`).run(...keys.map(k => data[k]), id);
+  };
+
+  const api = {
+    db,
+    // members
+    join(name, emoji) {
+      name = String(name || '').trim().slice(0, 30);
+      if (!name) throw new Error('name required');
+      const existing = db.prepare('SELECT * FROM members WHERE name = ?').get(name);
+      if (existing) {
+        if (emoji) db.prepare('UPDATE members SET emoji = ? WHERE id = ?').run(emoji, existing.id);
+        return { ...existing, emoji: emoji || existing.emoji };
+      }
+      const token = crypto.randomBytes(24).toString('hex');
+      const id = insert('members', { name, emoji: emoji || '🙂', token });
+      return db.prepare('SELECT * FROM members WHERE id = ?').get(id);
+    },
+    memberByToken: token => (token ? db.prepare('SELECT * FROM members WHERE token = ?').get(token) : undefined),
+    checkin(memberId, { text, lat, lng }) {
+      db.prepare("UPDATE members SET checkin_text = ?, checkin_lat = ?, checkin_lng = ?, checkin_at = datetime('now') WHERE id = ?")
+        .run(text || null, lat ?? null, lng ?? null, memberId);
+    },
+    // settings + stays
+    setTripName: name => db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(String(name).slice(0, 80), 'trip_name'),
+    addStay: data => insert('stays', pick(data, STAY_FIELDS)),
+    updateStay: (id, data) => update('stays', id, pick(data, STAY_FIELDS)),
+    deleteStay: id => db.prepare('DELETE FROM stays WHERE id = ?').run(id),
+    // ideas
+    addIdea(memberId, data) {
+      const d = pick(data, IDEA_FIELDS);
+      if (!d.title) throw new Error('title required');
+      return insert('ideas', { ...d, created_by: memberId });
+    },
+    updateIdea: (id, data) => update('ideas', id, pick({ ...data, archived: undefined }, IDEA_FIELDS)),
+    archiveIdea: (id, archived = true) => db.prepare('UPDATE ideas SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id),
+    deleteIdea(id) {
+      db.prepare('DELETE FROM votes WHERE idea_id = ?').run(id);
+      db.prepare('UPDATE schedule SET idea_id = NULL WHERE idea_id = ?').run(id);
+      db.prepare('DELETE FROM ideas WHERE id = ?').run(id);
+    },
+    /** value: -1, 0 or 1 (replaces any earlier vote). */
+    vote(ideaId, memberId, value) {
+      value = Math.max(-1, Math.min(1, Math.trunc(Number(value) || 0)));
+      db.prepare(`INSERT INTO votes (idea_id, member_id, value) VALUES (?, ?, ?)
+        ON CONFLICT (idea_id, member_id) DO UPDATE SET value = excluded.value`).run(ideaId, memberId, value);
+    },
+    /** One star per member per stay: starring moves it; starring the starred idea removes it. */
+    star(ideaId, memberId) {
+      const idea = db.prepare('SELECT stay_id FROM ideas WHERE id = ?').get(ideaId);
+      if (!idea) throw new Error('idea not found');
+      const had = db.prepare('SELECT star FROM votes WHERE idea_id = ? AND member_id = ?').get(ideaId, memberId);
+      db.prepare(`UPDATE votes SET star = 0 WHERE member_id = ? AND idea_id IN
+        (SELECT id FROM ideas WHERE stay_id IS ?)`).run(memberId, idea.stay_id);
+      if (!had?.star) {
+        db.prepare(`INSERT INTO votes (idea_id, member_id, star) VALUES (?, ?, 1)
+          ON CONFLICT (idea_id, member_id) DO UPDATE SET star = 1`).run(ideaId, memberId);
+      }
+    },
+    // schedule
+    addSchedule: (memberId, data) => {
+      const d = pick(data, SCHED_FIELDS);
+      if (!d.date || !d.slot || !d.title) throw new Error('date, slot and title required');
+      return insert('schedule', { ...d, created_by: memberId });
+    },
+    updateSchedule: (id, data) => update('schedule', id, pick(data, SCHED_FIELDS)),
+    deleteSchedule: id => db.prepare('DELETE FROM schedule WHERE id = ?').run(id),
+    // bring list
+    addBring: (memberId, data) => {
+      const d = pick(data, BRING_FIELDS);
+      if (!d.item) throw new Error('item required');
+      return insert('bring', { ...d, created_by: memberId });
+    },
+    updateBring: (id, data) => update('bring', id, pick(data, BRING_FIELDS)),
+    deleteBring: id => db.prepare('DELETE FROM bring WHERE id = ?').run(id),
+
+    state() {
+      const ideas = db.prepare(`SELECT i.*,
+          COALESCE(SUM(v.value), 0) + 2 * COALESCE(SUM(v.star), 0) AS score
+        FROM ideas i LEFT JOIN votes v ON v.idea_id = i.id
+        GROUP BY i.id ORDER BY i.archived, score DESC, i.id DESC`).all();
+      const votes = db.prepare('SELECT idea_id, member_id, value, star FROM votes WHERE value != 0 OR star = 1').all();
+      for (const i of ideas) i.votes = votes.filter(v => v.idea_id === i.id).map(({ member_id, value, star }) => ({ member_id, value, star }));
+      return {
+        trip_name: db.prepare('SELECT value FROM settings WHERE key = ?').get('trip_name').value,
+        stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
+        members: db.prepare('SELECT id, name, emoji, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
+        ideas,
+        schedule: db.prepare('SELECT * FROM schedule ORDER BY date, id').all()
+          .map(s => ({ ...s, participants: JSON.parse(s.participants || '[]') })),
+        bring: db.prepare('SELECT * FROM bring ORDER BY done, category, id').all(),
+      };
+    },
+  };
+  return api;
+}

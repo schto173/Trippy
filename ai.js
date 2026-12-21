@@ -1,0 +1,226 @@
+// AI helpers: link fetching, GLM calls (OpenAI-compatible), geocoding.
+const GLM_BASE_URL = (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '');
+const GLM_MODEL = process.env.GLM_MODEL || 'glm-5.3';
+const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Mobile Safari/537.36';
+
+export const aiEnabled = () => Boolean(process.env.GLM_API_KEY);
+
+export class AiError extends Error {}
+
+/** Pull coordinates out of Google Maps / OSM / generic URLs. */
+export function parseCoordsFromUrl(url) {
+  if (!url) return null;
+  const s = decodeURIComponent(String(url));
+  const pats = [
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/, // Google place pin (most precise)
+    /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/, // Google viewport
+    /[?&](?:q|ll|query|center|destination)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /[?&]mlat=(-?\d{1,2}\.\d+)&mlon=(-?\d{1,3}\.\d+)/, // OSM
+    /#map=\d+\/(-?\d{1,2}\.\d+)\/(-?\d{1,3}\.\d+)/, // OSM
+  ];
+  for (const p of pats) {
+    const m = s.match(p);
+    if (m) return { lat: Number(m[1]), lng: Number(m[2]) };
+  }
+  return null;
+}
+
+const decodeEntities = s => s
+  .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+
+const meta = (html, name) => {
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${name}["'][^>]*>`, 'i');
+  const tag = html.match(re)?.[0];
+  const c = tag?.match(/content=["']([^"']*)["']/i)?.[1];
+  return c ? decodeEntities(c).trim() : '';
+};
+
+/** Fetch a page and reduce it to a few fields + plain text. Never throws. */
+export async function fetchPage(url, { timeoutMs = 8000 } = {}) {
+  const out = { url, finalUrl: url, title: '', description: '', text: '', coords: parseCoordsFromUrl(url) };
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, 'Accept-Language': 'en,de;q=0.8,fr;q=0.7' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    out.finalUrl = res.url || url;
+    out.coords ||= parseCoordsFromUrl(out.finalUrl);
+    const type = res.headers.get('content-type') || '';
+    if (!res.ok || !type.includes('html')) return out;
+    const html = (await res.text()).slice(0, 1_500_000);
+    out.title = meta(html, 'og:title') || decodeEntities(html.match(/<title[^>]*>([^<]*)/i)?.[1] || '').trim();
+    out.description = meta(html, 'og:description') || meta(html, 'description');
+    out.coords ||= parseCoordsFromUrl(html.match(/https:\/\/www\.google\.[a-z.]+\/maps[^"'\s]*/)?.[0]);
+    if (!out.coords) {
+      const lat = html.match(/"latitude"\s*:\s*"?(-?\d{1,2}\.\d+)/)?.[1] || meta(html, 'place:location:latitude');
+      const lng = html.match(/"longitude"\s*:\s*"?(-?\d{1,3}\.\d+)/)?.[1] || meta(html, 'place:location:longitude');
+      if (lat && lng) out.coords = { lat: Number(lat), lng: Number(lng) };
+    }
+    out.text = decodeEntities(html
+      .replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<[^>]+>/g, ' '))
+      .replace(/\s+/g, ' ').trim().slice(0, 6000);
+  } catch { /* unreachable or blocked: keep what we have */ }
+  return out;
+}
+
+/** Extract the first JSON object/array from a model reply (handles ```json fences and chatter). */
+export function extractJson(reply) {
+  const s = String(reply || '').replace(/```(?:json)?/gi, '');
+  const start = s.search(/[[{]/);
+  if (start < 0) throw new AiError('AI reply had no JSON');
+  const open = s[start], close = open === '{' ? '}' : ']';
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === open) depth++;
+    else if (c === close && --depth === 0) return JSON.parse(s.slice(start, i + 1));
+  }
+  throw new AiError('AI reply had incomplete JSON');
+}
+
+export async function glmJson(system, user, { timeoutMs = 60000 } = {}) {
+  if (!aiEnabled()) throw new AiError('AI is not configured (GLM_API_KEY missing)');
+  let res;
+  try {
+    res = await fetch(`${GLM_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.GLM_API_KEY}` },
+      body: JSON.stringify({
+        model: GLM_MODEL,
+        temperature: 0.2,
+        thinking: { type: 'disabled' },
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    throw new AiError(`AI unreachable: ${e.message}`);
+  }
+  if (!res.ok) throw new AiError(`AI error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const data = await res.json();
+  return extractJson(data.choices?.[0]?.message?.content);
+}
+
+/** Geocode with OpenStreetMap Nominatim. Returns {lat,lng} or null. */
+export async function geocode(q) {
+  if (!q) return null;
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=de,fr,ch,lu&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'trip-planner/1.0 (private group app)' }, signal: AbortSignal.timeout(6000) });
+    const [hit] = await res.json();
+    return hit ? { lat: Number(hit.lat), lng: Number(hit.lon) } : null;
+  } catch { return null; }
+}
+
+export function distanceKm(a, b) {
+  const r = x => (x * Math.PI) / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+export function nearestStay(coords, stays) {
+  if (!coords) return null;
+  const withPos = stays.filter(s => s.lat != null && s.lng != null);
+  if (!withPos.length) return null;
+  return withPos.reduce((best, s) => (distanceKm(coords, s) < distanceKm(coords, best) ? s : best));
+}
+
+const IDEA_SYSTEM = `You help a group of 4 friends with 2 dogs plan a winter trip (late December) to the Black Forest (Germany) and the Vosges (France).
+Turn the user's link content or note into ONE tidy idea card. Reply with JSON only:
+{"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English (what, why it's nice, practical tips)",
+"place":"searchable place name with town and country, or null","stay":"exact name of the closest stay from the list, or null",
+"duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow"}
+kind: restaurant = eating out, food = something to cook or buy, activity = everything else.
+Only say dogs "yes"/"no" if the source says so or it is obvious (e.g. forest walk = yes, most thermal spas = no).`;
+
+/** Turn a link and/or a free-text note into an idea draft. */
+export async function extractIdea({ url, text, stays = [] }) {
+  const page = url ? await fetchPage(url) : null;
+  const stayList = stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)';
+  const parts = [`Stays:\n${stayList}`];
+  if (text) parts.push(`User note: ${text}`);
+  if (page) parts.push(`Link: ${page.finalUrl}\nPage title: ${page.title}\nPage description: ${page.description}\nPage text: ${page.text.slice(0, 4000)}`);
+  const ai = await glmJson(IDEA_SYSTEM, parts.join('\n\n'));
+
+  let coords = page?.coords || parseCoordsFromUrl(text);
+  if (!coords && ai.place) coords = await geocode(ai.place);
+  const stay = stays.find(s => s.name.toLowerCase() === String(ai.stay || '').toLowerCase()) || nearestStay(coords, stays);
+  const pickEnum = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
+  return {
+    kind: pickEnum(ai.kind, ['activity', 'restaurant', 'food'], 'activity'),
+    title: String(ai.title || page?.title || text || 'New idea').slice(0, 80),
+    description: ai.description || page?.description || '',
+    url: url ? (page?.finalUrl || url) : null,
+    place: ai.place || null,
+    lat: coords?.lat ?? null,
+    lng: coords?.lng ?? null,
+    stay_id: stay?.id ?? null,
+    duration: ai.duration || null,
+    cost: ai.cost || null,
+    dogs: pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'),
+    weather: pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
+  };
+}
+
+/** Dish -> shopping list items for N people. */
+export async function shoppingList({ dish, people = 4 }) {
+  const ai = await glmJson(
+    'You plan meals for a group trip in a holiday rental. Reply with JSON only: {"items":[{"item":"name","qty":"amount for the group"}]}. List ingredients to buy or bring, skip salt, pepper, oil and water. Max 15 items.',
+    `Dish: ${dish}\nPeople: ${people}`,
+  );
+  return (ai.items || []).filter(i => i?.item).map(i => ({ item: String(i.item).slice(0, 80), qty: i.qty ? String(i.qty).slice(0, 40) : null }));
+}
+
+export const SLOTS = ['breakfast', 'morning', 'lunch', 'afternoon', 'dinner', 'evening'];
+
+/** Propose a day: fills empty slots from top-voted, not-yet-scheduled ideas of the stay for that date. */
+export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] }) {
+  if (!date) throw new Error('date required');
+  const stay = stays.find(s => s.start_date && s.end_date && date >= s.start_date && date <= s.end_date);
+  const scheduledIds = new Set(schedule.map(s => s.idea_id).filter(Boolean));
+  const candidates = ideas
+    .filter(i => !i.archived && !scheduledIds.has(i.id) && (!stay || i.stay_id == null || i.stay_id === stay.id))
+    .slice(0, 15)
+    .map(i => `#${i.id} [${i.kind}] ${i.title} | score ${i.score} | ${i.duration || '?'} | dogs ${i.dogs} | weather ${i.weather}`);
+  const taken = schedule.filter(s => s.date === date).map(s => `${s.slot}: ${s.title}`);
+  const ai = await glmJson(
+    `You plan one relaxed winter holiday day for 4 friends with 2 dogs. Prefer high scores, keep driving short, include downtime.
+Slots: ${SLOTS.join(', ')}. Do not use slots that are already taken. Reply with JSON only:
+{"items":[{"slot":"slot","kind":"activity|downtime|meal","title":"short","idea_id":number or null,"note":"short tip or null"}]}
+Meals: use kind "meal"; title like "Cook: chili" or a restaurant idea. Max one item per slot.`,
+    `Date: ${date}\nStay: ${stay?.name || 'unknown'}\nAlready planned:\n${taken.join('\n') || '(nothing)'}\nIdeas:\n${candidates.join('\n') || '(none)'}`,
+  );
+  const takenSlots = new Set(schedule.filter(s => s.date === date).map(s => s.slot));
+  const ideaIds = new Set(ideas.map(i => i.id));
+  return (ai.items || [])
+    .filter(i => SLOTS.includes(i.slot) && !takenSlots.has(i.slot) && i.title)
+    .map(i => ({
+      date, slot: i.slot,
+      kind: ['activity', 'downtime', 'meal'].includes(i.kind) ? i.kind : 'activity',
+      title: String(i.title).slice(0, 80),
+      idea_id: ideaIds.has(Number(i.idea_id)) ? Number(i.idea_id) : null,
+      note: i.note ? String(i.note).slice(0, 200) : null,
+    }));
+}
+
+/** Free text like "Tom brings raclette and wine, Lynn the dog food" -> bring items with assignee names. */
+export async function parseBring({ text, members = [] }) {
+  const ai = await glmJson(
+    `Split the user's note into a packing / bring list for a group trip. Members: ${members.map(m => m.name).join(', ') || 'unknown'}.
+Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","who":"member name or null"}]}`,
+    text,
+  );
+  const byName = n => members.find(m => m.name.toLowerCase() === String(n || '').toLowerCase());
+  return (ai.items || []).filter(i => i?.item).map(i => ({
+    item: String(i.item).slice(0, 80),
+    qty: i.qty ? String(i.qty).slice(0, 40) : null,
+    category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
+    assignee_id: byName(i.who)?.id ?? null,
+  }));
+}

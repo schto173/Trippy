@@ -1,0 +1,105 @@
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './db.js';
+import * as ai from './ai.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {}) {
+  const app = express();
+  app.use(express.json({ limit: '200kb' }));
+
+  // Static PWA + vendored Leaflet
+  app.use('/vendor/leaflet', express.static(path.join(here, 'node_modules/leaflet/dist'), { maxAge: '30d' }));
+  app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => { if (p.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache'); } }));
+
+  const wrap = fn => async (req, res) => {
+    try { res.json((await fn(req, res)) ?? { ok: true }); }
+    catch (e) {
+      const status = e instanceof ai.AiError ? 503 : e.status || 400;
+      res.status(status).json({ error: e.message });
+    }
+  };
+  const id = req => Number(req.params.id);
+
+  app.post('/api/join', wrap(req => {
+    const { code, name, emoji } = req.body || {};
+    if (String(code || '').trim().toLowerCase() !== String(tripCode).trim().toLowerCase()) {
+      throw Object.assign(new Error('Wrong trip code'), { status: 401 });
+    }
+    const m = db.join(name, emoji);
+    return { token: m.token, member: { id: m.id, name: m.name, emoji: m.emoji } };
+  }));
+
+  // Everything below needs a token
+  app.use('/api', (req, res, next) => {
+    const me = db.memberByToken(req.get('x-token'));
+    if (!me) return res.status(401).json({ error: 'Please join again' });
+    req.me = me;
+    next();
+  });
+
+  app.get('/api/state', wrap(req => ({ ...db.state(), me: req.me.id, ai: ai.aiEnabled() })));
+
+  // Trip + stays
+  app.patch('/api/trip', wrap(req => { db.setTripName(req.body.trip_name); }));
+  app.post('/api/stays', wrap(req => ({ id: db.addStay(req.body) })));
+  app.patch('/api/stays/:id', wrap(req => { db.updateStay(id(req), req.body); }));
+  app.delete('/api/stays/:id', wrap(req => { db.deleteStay(id(req)); }));
+  app.post('/api/geocode', wrap(async req => (await ai.geocode(req.body.q)) || { error: 'not found' }));
+
+  // Ideas
+  app.post('/api/ideas', wrap(req => {
+    const newId = db.addIdea(req.me.id, req.body);
+    db.vote(newId, req.me.id, 1); // proposer likes their own idea
+    return { id: newId };
+  }));
+  app.patch('/api/ideas/:id', wrap(req => { db.updateIdea(id(req), req.body); }));
+  app.delete('/api/ideas/:id', wrap(req => { db.deleteIdea(id(req)); }));
+  app.post('/api/ideas/:id/vote', wrap(req => { db.vote(id(req), req.me.id, req.body.value); }));
+  app.post('/api/ideas/:id/star', wrap(req => { db.star(id(req), req.me.id); }));
+  app.post('/api/ideas/:id/archive', wrap(req => { db.archiveIdea(id(req), req.body.archived !== false); }));
+
+  // Schedule
+  app.post('/api/schedule', wrap(req => ({ id: db.addSchedule(req.me.id, req.body) })));
+  app.patch('/api/schedule/:id', wrap(req => { db.updateSchedule(id(req), req.body); }));
+  app.delete('/api/schedule/:id', wrap(req => { db.deleteSchedule(id(req)); }));
+
+  // Bring list
+  app.post('/api/bring', wrap(req => {
+    const items = Array.isArray(req.body.items) ? req.body.items : [req.body];
+    return { ids: items.map(i => db.addBring(req.me.id, i)) };
+  }));
+  app.patch('/api/bring/:id', wrap(req => { db.updateBring(id(req), req.body); }));
+  app.delete('/api/bring/:id', wrap(req => { db.deleteBring(id(req)); }));
+
+  app.post('/api/checkin', wrap(req => { db.checkin(req.me.id, req.body || {}); }));
+
+  // AI helpers (return drafts; the client confirms before saving)
+  app.post('/api/ai/idea', wrap(async req => {
+    let { url, text } = req.body || {};
+    text = String(text || '').trim();
+    if (!url) {
+      const m = text.match(/https?:\/\/\S+/);
+      if (m) { url = m[0]; text = text.replace(m[0], '').trim(); }
+    }
+    if (!url && !text) throw new Error('Paste a link or say something');
+    return ai.extractIdea({ url, text, stays: db.state().stays });
+  }));
+  app.post('/api/ai/shopping', wrap(async req => ({ items: await ai.shoppingList(req.body || {}) })));
+  app.post('/api/ai/bring', wrap(async req => ({ items: await ai.parseBring({ text: req.body.text, members: db.state().members }) })));
+  app.post('/api/ai/plan', wrap(async req => ({ items: await ai.suggestPlan({ ...db.state(), date: req.body.date }) })));
+
+  app.get('*', (req, res) => res.sendFile(path.join(here, 'public/index.html')));
+  return app;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const dataDir = process.env.DATA_DIR || path.join(here, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const db = openDb(path.join(dataDir, 'trip.db'));
+  const port = Number(process.env.PORT || 3000);
+  createApp(db).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
+}
