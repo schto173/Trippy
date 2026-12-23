@@ -6,6 +6,7 @@ import { createApp } from '../server.js';
 let server, base;
 before(async () => {
   delete process.env.GLM_API_KEY;
+  process.env.WEATHER = 'off';
   server = createApp(openDb(), { tripCode: 'Feldberg' }).listen(0);
   await new Promise(r => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;

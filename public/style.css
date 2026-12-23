@@ -302,3 +302,22 @@ a.btn { text-decoration: none; }
 .group-head .count { font-weight: 600; color: var(--muted); font-size: 0.85rem; }
 html.easy .need { min-height: 3rem; font-size: 1rem; border-width: 2px; }
 html.easy .needs { border: 2px solid #000; background: #fff; }
+.wx { display: inline-flex; align-items: center; gap: 0.2rem; font-size: 0.78rem; font-weight: 700; padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--snow); color: var(--forest-2); vertical-align: middle; }
+.wx .ic { width: 0.95rem; height: 0.95rem; }
+.wx-sun { background: #fdf0c4; color: #7a5600; }
+.wx-rain { background: #dde8f6; color: #24508a; }
+.wx-snow { background: #eef3f8; color: #3b5f85; }
+.wxs { height: 1rem; display: grid; place-items: center; }
+.wxs .ic { width: 0.95rem; height: 0.95rem; }
+.slot-label .wx { margin-top: 0.15rem; align-self: flex-start; }
+.free { width: 100%; min-height: 3rem; border: 2px dashed var(--line); border-radius: 0.75rem; display: flex; align-items: center; justify-content: space-between; padding: 0 0.8rem; color: var(--muted); font-weight: 700; background: transparent; }
+.free span { display: inline-flex; gap: 0.3rem; align-items: center; color: var(--forest); }
+html.easy .free { border-color: #000; color: #000; min-height: 3.5rem; }
+.tip { display: flex; gap: 0.6rem; align-items: flex-start; background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: var(--radius); padding: 0.65rem 0.6rem 0.65rem 0.8rem; margin-bottom: 0.75rem; font-size: 0.92rem; }
+.tip > .ic { color: var(--gold); margin-top: 0.1rem; }
+.tip-x { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; color: var(--muted); flex: none; }
+html.easy .tip { border: 2px solid #000; border-left-width: 8px; font-size: 1rem; }
+.pick { width: 100%; display: flex; gap: 0.7rem; align-items: center; text-align: left; padding: 0.6rem 0.7rem; border-radius: 0.8rem; background: var(--paper); border: 1.5px solid var(--line); margin-bottom: 0.45rem; min-height: 3.25rem; }
+.pick small { display: block; color: var(--muted); font-weight: 600; }
+.pick > .ic:last-child { color: var(--ember); }
+html.easy .pick { border: 2px solid #000; }

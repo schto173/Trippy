@@ -92,3 +92,12 @@ test('suggestNeeds skips items already listed for the idea', async () => {
     assert.deepEqual(n.map(x => x.item), ['Dog towels']);
   } finally { restore(); }
 });
+
+test('planTips: nothing planned means no AI call; caps at 2 tips', async () => {
+  const { planTips } = await import('../ai.js');
+  assert.deepEqual(await planTips({ schedule: [] }), []);
+  const restore = mockGlm({ tips: [{ text: 'a' }, { text: 'b' }, { text: 'c' }, {}] });
+  try {
+    assert.deepEqual(await planTips({ schedule: [{ id: 1, date: '2026-12-28', slot: 'evening', kind: 'meal', title: 'Raclette' }] }), [{ text: 'a' }, { text: 'b' }]);
+  } finally { restore(); }
+});

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import * as ai from './ai.js';
+import { tripWeather } from './weather.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -36,7 +37,22 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
   // Live updates (Server-Sent Events). EventSource can't send headers, so the token comes as a query param.
   const clients = new Set();
   let version = 0;
-  const notify = () => { version++; for (const c of clients) c.write(`data: ${version}\n\n`); };
+  const ping = () => { version++; for (const c of clients) c.write(`data: ${version}\n\n`); };
+  // A quiet AI check of the plan, some time after the last change (not per click). Tips are stored and pushed to everyone.
+  let tipsTimer = null;
+  const tipsDelay = Number(process.env.TIPS_DELAY_MS ?? 30000);
+  const checkPlan = async () => {
+    try {
+      const st = db.state();
+      const tips = await ai.planTips({ ...st, weather: process.env.WEATHER === 'off' ? {} : await tripWeather(st.stays) });
+      db.setSetting('ai_tips', JSON.stringify(tips.map((t, n) => ({ ...t, id: `ai-${version}-${n}` }))));
+      ping();
+    } catch (e) { console.warn('plan check skipped:', e.message); }
+  };
+  const notify = () => {
+    ping();
+    if (ai.aiEnabled()) { clearTimeout(tipsTimer); tipsTimer = setTimeout(checkPlan, tipsDelay); }
+  };
   app.get('/api/events', (req, res) => {
     if (!db.memberByToken(req.query.token)) return res.status(401).end();
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -46,7 +62,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => { clearInterval(ping); clients.delete(res); });
   });
-  app.locals.closeLive = () => { for (const c of clients) c.end(); clients.clear(); };
+  app.locals.closeLive = () => { clearTimeout(tipsTimer); for (const c of clients) c.end(); clients.clear(); };
 
   // Everything below needs a token
   app.use('/api', (req, res, next) => {
@@ -57,7 +73,11 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     next();
   });
 
-  app.get('/api/state', wrap(req => ({ ...db.state(), me: req.me.id, ai: ai.aiEnabled() })));
+  app.get('/api/state', wrap(async req => {
+    const st = db.state();
+    const weather = process.env.WEATHER === 'off' ? {} : await tripWeather(st.stays);
+    return { ...st, weather, me: req.me.id, ai: ai.aiEnabled() };
+  }));
 
   // Trip + stays
   app.patch('/api/trip', wrap(req => { db.setTripName(req.body.trip_name); }));

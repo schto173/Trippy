@@ -253,7 +253,7 @@ export async function shoppingList({ dish, people = 4 }) {
   return (ai.items || []).filter(i => i?.item).map(i => ({ item: String(i.item).slice(0, 80), qty: i.qty ? String(i.qty).slice(0, 40) : null }));
 }
 
-export const SLOTS = ['breakfast', 'morning', 'lunch', 'afternoon', 'dinner', 'evening'];
+export const SLOTS = ['morning', 'afternoon', 'evening'];
 
 /** Propose a day: fills empty slots from top-voted, not-yet-scheduled ideas of the stay for that date. */
 export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] }) {
@@ -269,7 +269,7 @@ export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] 
     `You plan one relaxed winter holiday day for 4 friends with 2 dogs. Prefer high scores, keep driving short, include downtime.
 Slots: ${SLOTS.join(', ')}. Do not use slots that are already taken. Reply with JSON only:
 {"items":[{"slot":"slot","kind":"activity|downtime|meal","title":"short","idea_id":number or null,"note":"short tip or null"}]}
-Meals: use kind "meal"; title like "Cook: chili" or a restaurant idea. Max one item per slot.`,
+A meal goes in the slot it happens in (dinner = evening), kind "meal", title like "Cook: chili" or a restaurant idea. Max one item per free slot.`,
     `Date: ${date}\nStay: ${stay?.name || 'unknown'}\nAlready planned:\n${taken.join('\n') || '(nothing)'}\nIdeas:\n${candidates.join('\n') || '(none)'}`,
   );
   const takenSlots = new Set(schedule.filter(s => s.date === date).map(s => s.slot));
@@ -283,6 +283,28 @@ Meals: use kind "meal"; title like "Cook: chili" or a restaurant idea. Max one i
       idea_id: ideaIds.has(Number(i.idea_id)) ? Number(i.idea_id) : null,
       note: i.note ? String(i.note).slice(0, 200) : null,
     }));
+}
+
+/**
+ * Quiet coherence check of the whole plan. Returns at most 2 short, friendly tips (or none when all is fine).
+ * Called by the server a while after the last change, never per click.
+ */
+export async function planTips({ stays = [], ideas = [], schedule = [], weather = {} }) {
+  if (!schedule.length) return [];
+  const byId = new Map(ideas.map(i => [i.id, i]));
+  const plan = [...schedule].sort((a, b) => (a.date + SLOTS.indexOf(a.slot)).localeCompare(b.date + SLOTS.indexOf(b.slot))).map(x => {
+    const i = byId.get(x.idea_id);
+    const stay = stays.find(s => s.start_date && x.date >= s.start_date && x.date < s.end_date);
+    const w = weather[x.date]?.[x.slot];
+    return `${x.date} ${x.slot} @${stay?.name || '?'}${w ? ` (forecast ${w})` : ''}: [${x.kind}] ${x.title}${i ? ` (${i.place || ''}; dogs ${i.dogs}; weather ${i.weather}; ${i.duration || ''})` : ''}`;
+  });
+  const unplanned = ideas.filter(i => !i.archived && !schedule.some(x => x.idea_id === i.id)).slice(0, 10).map(i => `${i.title} (${i.score} pts)`);
+  const ai = await glmJson(
+    `You quietly check a group trip plan (4 friends, 2 dogs, winter, self-catering) for problems: outdoor plans on rainy slots when a drier day exists, a day that is too packed, long drives, an activity planned near the wrong stay, no dinner plan on a day, dogs not allowed with nobody minding them, things that clash. Be relaxed: only mention real issues.
+Reply with JSON only: {"tips":[{"text":"one short friendly sentence"}]} with 0 to 2 tips. An empty list is a good answer.`,
+    `Stays: ${stays.map(s => `${s.name} ${s.start_date}→${s.end_date}`).join('; ')}\nPlan:\n${plan.join('\n')}\nNot planned yet: ${unplanned.join(', ') || 'none'}`,
+  );
+  return (ai.tips || []).filter(t => t?.text).slice(0, 2).map(t => ({ text: String(t.text).slice(0, 200) }));
 }
 
 /** Free text like "Tom brings raclette and wine, Lynn the dog food" -> bring items with assignee names. */

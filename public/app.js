@@ -5,16 +5,15 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const SLOTS = [
-  { id: 'breakfast', label: 'Breakfast', icon: 'coffee' },
   { id: 'morning', label: 'Morning', icon: 'sun' },
-  { id: 'lunch', label: 'Lunch', icon: 'sandwich' },
-  { id: 'afternoon', label: 'Afternoon', icon: 'hike' },
-  { id: 'dinner', label: 'Dinner', icon: 'soup' },
+  { id: 'afternoon', label: 'Afternoon', icon: 'day' },
   { id: 'evening', label: 'Evening', icon: 'moon' },
 ];
-const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner'];
 const KIND = { activity: { icon: 'hike', label: 'Activity' }, restaurant: { icon: 'food', label: 'Eat out' }, food: { icon: 'cook', label: 'Cook / buy' } };
 const ITEM_KINDS = { activity: ['hike', 'Activity'], meal: ['soup', 'Meal'], downtime: ['rest', 'Downtime'], travel: ['travel', 'Travel'] };
+const WX = { sun: ['day', 'Sunny'], cloud: ['cloud', 'Cloudy'], rain: ['rain', 'Rain'], snow: ['snow', 'Snow'] };
+const wx = (d, slot = 'day') => S?.weather?.[d]?.[slot] || null;
+const wxBadge = (k, withLabel = true) => k ? `<span class="wx wx-${k}" title="${WX[k][1]}">${icon(WX[k][0])}${withLabel ? WX[k][1] : `<span class="sr">${WX[k][1]}</span>`}</span>` : '';
 const CATS = { food: 'Food', gear: 'Gear', dogs: 'Dogs', other: 'Other' };
 const EMOJIS = ['🦊', '🐻', '🦉', '🐺', '🦌', '🐿️', '🐧', '🦔', '🐸', '🐙', '🌲', '⛄'];
 
@@ -208,11 +207,11 @@ function similarIdeas(title) {
 function daySpeech(d) {
   const st = stayForDay(d);
   const items = S.schedule.filter(s => s.date === d);
-  const parts = [`${fmtDay(d, true)}. ${st ? `Staying at ${st.name}.` : ''}`];
-  for (const sl of SLOTS) for (const x of items.filter(i => i.slot === sl.id)) {
-    parts.push(`${sl.label}: ${x.title}.${x.participants.length ? ` With ${names(x.participants)}.` : ''}${x.note ? ` ${x.note}.` : ''}`);
+  const parts = [`${fmtDay(d, true)}. ${st ? `Staying at ${st.name}.` : ''}${wx(d) ? ` Weather: ${WX[wx(d)][1]}.` : ''}`];
+  for (const sl of SLOTS) {
+    const its = items.filter(i => i.slot === sl.id);
+    parts.push(its.length ? its.map(x => `${sl.label}: ${x.title}.${x.note ? ` ${x.note}.` : ''}`).join(' ') : `${sl.label}: free.`);
   }
-  if (items.length === 0) parts.push('Nothing planned yet.');
   return parts.join(' ');
 }
 
@@ -466,7 +465,7 @@ function dayNav(d) {
         <button class="arrow" data-day="${days[idx - 1] || ''}" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous day">${icon('left')}</button>
         <div class="title" aria-live="polite">
           <b>${d === today ? 'Today · ' : ''}${fmtDay(d, isEasy())}</b>
-          <span>Day ${idx + 1} of ${days.length} · ${esc(st?.name || '–')}${nextStay ? ` → ${esc(nextStay.name)}` : ''}${flags.length ? ` · ${flags.join(', ')}` : ''}</span>
+          <span>${wx(d) ? `${wxBadge(wx(d))} · ` : ''}Day ${idx + 1} of ${days.length} · ${esc(st?.name || '–')}${nextStay ? ` → ${esc(nextStay.name)}` : ''}${flags.length ? ` · ${flags.join(', ')}` : ''}</span>
         </div>
         <button class="arrow" data-day="${days[idx + 1] || ''}" ${idx >= days.length - 1 ? 'disabled' : ''} aria-label="Next day">${icon('right')}</button>
       </div>
@@ -474,9 +473,10 @@ function dayNav(d) {
         ${days.map(x => {
           const s = stayForDay(x);
           const c = count(x);
-          return `<button data-day="${x}" class="${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-label="${fmtDay(x)}, ${c} planned">
+          return `<button data-day="${x}" class="${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-label="${fmtDay(x)}, ${wx(x) ? WX[wx(x)][1] + ', ' : ''}${c} planned">
             <small>${new Date(x + 'T12:00').toLocaleDateString(undefined, { weekday: 'narrow' })}</small>
             <span class="n">${Number(x.slice(8))}</span>
+            <span class="wxs">${wx(x) ? icon(WX[wx(x)][0]) : ''}</span>
             <span class="dots">${'<i></i>'.repeat(Math.min(c, 4))}</span></button>`;
         }).join('')}
       </div>
@@ -507,29 +507,143 @@ function renderPlan(view) {
   }
   const d = ui.day;
   const items = S.schedule.filter(s => s.date === d);
-  const easy = isEasy();
+  const free = SLOTS.filter(sl => !items.some(x => x.slot === sl.id));
   view.innerHTML = `
+    ${tipCard()}
     ${dayNav(d)}
-    <div class="row" style="margin-bottom:0.75rem">
-      ${S.ai ? `<button class="btn light grow" data-act="suggest-day">${icon('sparkle')} Fill free slots</button>` : ''}
-      <button class="btn light ${S.ai ? '' : 'grow'}" data-act="say-day" aria-label="Read this day aloud">${icon('speak')}${easy || !S.ai ? ' Read day' : ''}</button>
-    </div>
     <div class="card" id="daycard">
       ${SLOTS.map(sl => {
         const its = items.filter(x => x.slot === sl.id);
-        if (easy && !its.length) return '';
         return `<div class="slot">
-          <div class="slot-label">${icon(sl.icon)}${sl.label}</div>
+          <div class="slot-label">${icon(sl.icon)}${sl.label}${wxBadge(wx(d, sl.id))}</div>
           <div>
             ${its.map(planItem).join('')}
-            ${easy ? '' : `<button class="add-slot" data-add-slot="${sl.id}">${icon('add')} add</button>`}
+            ${its.length
+              ? `<button class="add-slot" data-fill="${sl.id}">${icon('add')} add more</button>`
+              : `<button class="free" data-fill="${sl.id}">Free <span>${icon('add')} Fill</span></button>`}
           </div>
         </div>`;
       }).join('')}
-      ${easy && !items.length ? `<div class="empty">${icon('plan')}<p>Nothing planned yet.</p></div>` : ''}
-      ${easy ? `<button class="btn block" data-add-slot="" style="margin-top:0.5rem">${icon('add')} Add something</button>` : ''}
+    </div>
+    <div class="row">
+      ${S.ai && free.length ? `<button class="btn light grow" data-act="suggest-day">${icon('sparkle')} Fill ${free.length === 3 ? 'the whole day' : 'free slots'}</button>` : ''}
+      <button class="btn light ${S.ai && free.length ? '' : 'grow'}" data-act="say-day" aria-label="Read this day aloud">${icon('speak')}${isEasy() || !S.ai || !free.length ? ' Read day' : ''}</button>
     </div>`;
   swipeDays($('#daycard'));
+}
+
+/** One-tap ways to fill a slot: best unplanned ideas for that stay, chill, cook, or something custom. */
+function fillSheet(date, slot) {
+  const st = stayForDay(date);
+  const planned = new Set(S.schedule.map(x => x.idea_id).filter(Boolean));
+  const fits = S.ideas.filter(i => !i.archived && !planned.has(i.id) && (!st || !i.stay_id || i.stay_id === st.id));
+  const evening = slot === 'evening';
+  const wet = ['rain', 'snow'].includes(wx(date, slot));
+  if (wet) fits.sort((a, b) => (a.weather === 'dry') - (b.weather === 'dry'));
+  const top = fits.filter(i => evening ? i.kind !== 'activity' || /night|evening|abend|soir|bar|game/i.test(i.title + i.description) : i.kind === 'activity').slice(0, 4);
+  const rest = fits.filter(i => !top.includes(i)).slice(0, 3);
+  const sl = SLOTS.find(x => x.id === slot);
+  const row = i => `<button class="pick" data-pick-idea="${i.id}">
+      <span class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}">${icon(KIND[i.kind]?.icon || 'hike')}</span>
+      <span class="grow"><b>${esc(i.title)}</b><small>${i.score} pts${i.duration ? ` · ${esc(i.duration)}` : ''}${i.dogs === 'no' ? ' · no dogs' : ''}</small></span>${icon('add')}</button>`;
+  sheet(`
+    <h2>${fmtDay(date)} · ${sl.label} ${wxBadge(wx(date, slot))}</h2>
+    ${top.length || rest.length ? `<div class="section-title" style="margin-top:0.2rem">${icon('star')} Top ideas not planned yet</div>${[...top, ...rest].map(row).join('')}` : '<p class="muted">All ideas for this stay are planned already.</p>'}
+    <div class="section-title">${icon('rest')} Or simply</div>
+    <div class="grid2">
+      <button class="pick" data-quick="downtime">${icon('rest')}<b class="grow">Chill</b></button>
+      ${evening ? `<button class="pick" data-quick="meal">${icon('cook')}<b class="grow">Cook at home</b></button>` : `<button class="pick" data-quick="walk">${icon('dog')}<b class="grow">Dog walk</b></button>`}
+    </div>
+    <button class="btn ghost block" data-custom style="margin-top:0.6rem">${icon('edit')} Something else…</button>
+  `, (el, close) => {
+    const add = async body => { await act(() => api('POST', '/api/schedule', { date, slot, participants: [], ...body }), 'Planned'); close(); };
+    el.querySelectorAll('[data-pick-idea]').forEach(b => b.onclick = () => {
+      const i = S.ideas.find(x => x.id === Number(b.dataset.pickIdea));
+      add({ title: i.title, idea_id: i.id, kind: i.kind === 'activity' ? 'activity' : 'meal' });
+    });
+    el.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => add(
+      b.dataset.quick === 'downtime' ? { kind: 'downtime', title: 'Chill at the house' }
+        : b.dataset.quick === 'walk' ? { kind: 'activity', title: 'Dog walk around the house' }
+          : { kind: 'meal', title: 'Cook at home' }));
+    $('[data-custom]', el).onclick = () => scheduleForm({ date, slot, kind: evening ? 'meal' : 'activity', title: '', participants: [] });
+  });
+}
+
+// ----- quiet tips: instant rule checks + the server's AI check -----
+function planTipsLocal() {
+  const tips = [];
+  const days = tripDays();
+  if (!days.length) return tips;
+  const byIdea = id => S.ideas.find(i => i.id === id);
+  const planned = new Set(S.schedule.map(x => x.idea_id).filter(Boolean));
+  // weather: outdoor things on a wet slot -> offer a swap with a drier day at the same stay
+  for (const x of S.schedule) {
+    const i = byIdea(x.idea_id), w = wx(x.date, x.slot);
+    if (!i || i.kind !== 'activity' || !['rain', 'snow'].includes(w) || (w === 'snow' && i.weather === 'snow')) continue;
+    if (i.weather !== 'dry' && w !== 'rain') continue;
+    const st = stayForDay(x.date);
+    // best alternative: same stay, drier, slot free > downtime > other activity; never travel or meals; sun before clouds
+    const rank = d => {
+      const o = S.schedule.filter(y => y.date === d && y.slot === x.slot);
+      if (o.some(y => y.kind === 'travel' || y.kind === 'meal') || o.length > 1) return null;
+      return (o.length ? (o[0].kind === 'downtime' ? 1 : 2) : 0) * 2 + (wx(d, x.slot) === 'sun' ? 0 : 1);
+    };
+    const alt = days.filter(d => d !== x.date && d >= todayIso() && stayForDay(d) === st && ['sun', 'cloud'].includes(wx(d, x.slot)) && rank(d) != null)
+      .sort((a, b) => rank(a) - rank(b))[0];
+    if (!alt) continue;
+    const other = S.schedule.find(y => y.date === alt && y.slot === x.slot);
+    tips.push({ id: `wx-${x.id}-${x.date}-${alt}`, text: `${WX[w][1]} expected ${fmtDay(x.date)} ${x.slot} for ${i.title}. ${fmtDay(alt)} looks ${WX[wx(alt, x.slot)][1].toLowerCase()}${other ? `: swap with ${other.title}?` : ', and that slot is free.'}`,
+      swap: { a: x.id, aDate: x.date, b: other?.id || null, bDate: alt } });
+  }
+  // problems first
+  for (const x of S.schedule) {
+    const i = byIdea(x.idea_id), st = stayForDay(x.date);
+    if (i?.stay_id && st && i.stay_id !== st.id) tips.push({ id: `stay-${x.id}-${x.date}`, text: `${i.title} is near ${stay(i.stay_id)?.name}, but ${fmtDay(x.date)} you're at ${st.name}.`, go: x.date });
+    if (i?.dogs === 'no') tips.push({ id: `dogs-${x.id}`, text: `No dogs at ${i.title} (${fmtDay(x.date)}). Who stays with them?`, go: x.date });
+  }
+  const seen = new Map();
+  for (const x of S.schedule) if (x.idea_id) { if (seen.has(x.idea_id)) tips.push({ id: `twice-${x.id}`, text: `${byIdea(x.idea_id)?.title} is planned twice.`, go: x.date }); seen.set(x.idea_id, x); }
+  for (const id of planned) {
+    const open = S.bring.filter(b => b.idea_id === id && b.assignee_id == null);
+    if (open.length) tips.push({ id: `needs-${id}-${open.length}`, text: `${byIdea(id)?.title}: nobody brings ${open.map(b => b.item).join(', ')} yet.`, bring: true });
+  }
+  // then the next free slot with the best idea for it
+  const from = days.includes(todayIso()) ? todayIso() : days[0];
+  for (const d of days.filter(x => x >= from)) {
+    const st = stayForDay(d);
+    for (const sl of SLOTS) {
+      if (st?.start_date === d && sl.id === 'morning') continue; // arrival day
+      if (st?.end_date === d && !S.stays.some(s => s.start_date === d)) continue; // last day: going home
+      if (S.schedule.some(x => x.date === d && x.slot === sl.id)) continue;
+      const w = wx(d, sl.id), wet = ['rain', 'snow'].includes(w);
+      const best = S.ideas.find(i => !i.archived && !planned.has(i.id) && (!i.stay_id || i.stay_id === st?.id) && (sl.id === 'evening' ? i.kind !== 'activity' : i.kind === 'activity') && !(wet && i.weather === 'dry'));
+      tips.push({ id: `free-${d}-${sl.id}-${best?.id || 0}`, text: `${fmtDay(d)} ${sl.label.toLowerCase()} is still free${w ? ` (${WX[w][1].toLowerCase()})` : ''}.${best ? ` Top idea: ${best.title} (${best.score} pts).` : ''}`, fill: { date: d, slot: sl.id, idea: best?.id } });
+      return [...tips, ...(S.ai_tips || [])];
+    }
+  }
+  return [...tips, ...(S.ai_tips || [])];
+}
+const dismissed = () => { try { return new Set(JSON.parse(ls.get('tips-off') || '[]')); } catch { return new Set(); } };
+function tipCard() {
+  const off = dismissed();
+  const tips = planTipsLocal().filter(t => !off.has(t.id));
+  if (!tips.length) return '';
+  const n = Math.min(ui.tipIdx || 0, tips.length - 1);
+  const t = tips[n];
+  ui.tipNow = t;
+  return `<div class="tip" role="note">
+    ${icon(t.id?.startsWith('ai-') ? 'sparkle' : 'idea')}
+    <div class="grow">${esc(t.text)}
+      <div class="row wrap" style="margin-top:0.35rem">
+        ${t.swap ? `<button class="btn small" data-act="tip-swap">${icon('swap')} ${t.swap.b ? 'Swap' : 'Move'}</button>` : ''}
+        ${t.fill ? `<button class="btn small" data-act="tip-do">${t.fill.idea ? `${icon('add')} Add it` : `${icon('add')} Fill`}</button>` : ''}
+        ${t.go ? `<button class="btn small light" data-day="${t.go}">Show day</button>` : ''}
+        ${t.bring ? `<button class="btn small light" data-tab="bring">Bring list</button>` : ''}
+        ${tips.length > 1 ? `<button class="btn small ghost" data-act="tip-next">Next tip (${n + 1}/${tips.length})</button>` : ''}
+      </div>
+    </div>
+    <button class="tip-x" data-act="tip-off" aria-label="Hide this tip">${icon('x')}</button>
+  </div>`;
 }
 
 function planItem(x) {
@@ -543,9 +657,8 @@ function planItem(x) {
     </div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
-    ${x.participants.length || where ? `<div class="row" style="margin-top:0.4rem">
-      ${x.participants.length ? `<span class="muted">Only ${x.participants.map(face).join('')}</span>` : ''}
-      ${where ? `<a class="right btn small ghost" href="${gmaps(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener">${icon('pin')} Go</a>` : ''}
+    ${where ? `<div class="row" style="margin-top:0.4rem">
+      <a class="right btn small ghost" href="${gmaps(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener">${icon('pin')} Go</a>
     </div>` : ''}
   </div>`;
 }
@@ -624,7 +737,7 @@ function renderBring(view) {
 const slotIdx = id => SLOTS.findIndex(s => s.id === id);
 function nowSlot() {
   const h = new Date().getHours();
-  return h < 10 ? 0 : h < 12 ? 1 : h < 14 ? 2 : h < 18 ? 3 : h < 20 ? 4 : 5;
+  return h < 12 ? 0 : h < 17 ? 1 : 2;
 }
 const mealItems = x => S.bring.filter(b => b.note && b.note.toLowerCase().includes(x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '').toLowerCase().slice(0, 12)));
 
@@ -650,7 +763,7 @@ function renderToday(view) {
     ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">The trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}. This is a preview of how trip mode will look.</div>` : ''}
     ${dayNav(d)}
     ${next ? `<div class="card nextup">
-      <div class="muted">${isToday ? 'Next up' : 'First up'} · ${SLOTS[slotIdx(next.slot)].label}</div>
+      <div class="muted">${isToday ? 'Next up' : 'First up'} · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
       <h2>${icon(ITEM_KINDS[next.kind]?.[0] || 'hike')} ${esc(next.title)}</h2>
       ${next.note ? `<p>${esc(next.note)}</p>` : ''}
       ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
@@ -664,7 +777,7 @@ function renderToday(view) {
         const past = isToday && slotIdx(x.slot) < now;
         return `<div class="bring-row ${past ? 'done' : ''}" data-item-menu="${x.id}" role="button" tabindex="0">
           <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(ITEM_KINDS[x.kind]?.[0] || 'hike')}</span>
-          <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}${x.participants.length ? ` · only ${x.participants.map(face).join('')}` : ''}</div></div>
+          <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}</div></div>
           ${x === next ? '<span class="tag ok">next</span>' : ''}
         </div>`;
       }).join('')}
@@ -676,11 +789,7 @@ function renderToday(view) {
       <div class="card" style="padding:0.25rem 0.9rem">${its.length ? its.map(b => bringRow(b, 'other')).join('') : '<p class="muted">No shopping list linked to this meal.</p>'}</div>`;
     }).join('')}
 
-    <div class="row" style="margin-top:0.9rem">
-      <button class="btn ember grow" data-act="checkin">${icon('locate')} I'm here</button>
-      <button class="btn light" data-add-slot="">${icon('add')} Add</button>
-    </div>
-    ${whoIsWhere()}
+    ${SLOTS.some(sl => !items.some(x => x.slot === sl.id)) ? `<div class="muted" style="margin:0.8rem 0.2rem">Free: ${SLOTS.filter(sl => !items.some(x => x.slot === sl.id)).map(sl => `<button class="add-slot" data-fill="${sl.id}">${sl.label.toLowerCase()}</button>`).join(', ')}</div>` : ''}
 
     ${tomorrow.length ? `<div class="section-title">${icon('right')} Tomorrow</div>
     <div class="card muted">${tomorrow.map(x => `${SLOTS[slotIdx(x.slot)].label}: <b>${esc(x.title)}</b>`).join('<br>')}</div>` : ''}`;
@@ -695,24 +804,15 @@ function renderMap(view) {
   view.innerHTML = `
     ${days.length ? dayNav(d) : ''}
     <div class="row" style="margin-bottom:0.6rem">
-      ${mode() === 'trip' ? `<button class="btn ember grow" data-act="checkin">${icon('locate')} I'm here</button>` : `<p class="muted grow" style="margin:0">Stays and every idea with a place. ${todayIdsNote(items)}</p>`}
+      <p class="muted grow" style="margin:0">Stays and every idea with a place. ${todayIdsNote(items)}</p>
       <button class="btn light" data-act="fit">${icon('map')} Fit</button>
     </div>
     <div id="map" role="application" aria-label="Map of stays, ideas and people"></div>
-    ${mode() === 'trip' ? whoIsWhere() : ''}`;
+`;
   mountMap(items);
 }
 
 const todayIdsNote = items => items.length ? 'Orange pins are planned this day.' : '';
-function whoIsWhere() {
-  return `<div class="section-title">${icon('users')} Who is where</div>
-    <div class="card" style="padding:0.25rem 0.9rem">
-      ${S.members.map(m => `<div class="bring-row"><span style="font-size:1.4rem">${m.emoji}</span>
-        <div class="grow"><b>${esc(m.name)}</b><div class="muted">${m.checkin_at ? `${esc(m.checkin_text || 'Checked in')} · ${ago(m.checkin_at)}` : 'No check-in yet'}</div></div>
-        ${m.checkin_lat != null ? `<a class="btn small ghost" href="${gmaps(m.checkin_lat, m.checkin_lng)}" target="_blank" rel="noopener" aria-label="Open ${esc(m.name)} in Maps">${icon('pin')}</a>` : ''}</div>`).join('')}
-    </div>`;
-}
-
 function mountMap(items, el = 'map') {
   if (map) { map.remove(); map = null; }
   const demoBounds = [[47.55, 6.45], [48.75, 8.55]];
@@ -732,11 +832,6 @@ function mountMap(items, el = 'map') {
     L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
       .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng)}" target="_blank">Directions</a>`);
     if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
-  }
-  if (mode() === 'trip') for (const m of S.members) if (m.checkin_lat != null) {
-    L.marker([m.checkin_lat, m.checkin_lng], { icon: pin(m.emoji, 'person'), zIndexOffset: 1000, title: m.name }).addTo(map)
-      .bindPopup(`<b>${esc(m.name)}</b><br>${esc(m.checkin_text || '')}<br>${ago(m.checkin_at)}`);
-    pts.push([m.checkin_lat, m.checkin_lng]);
   }
   const fit = () => pts.length && map.fitBounds(pts, { padding: [40, 40], maxZoom: 13 });
   fit();
@@ -897,25 +992,16 @@ function scheduleForm(x) {
     <label for="s-title">Title</label><input id="s-title" value="${esc(x.title)}" placeholder="e.g. Raclette night, Nap & board games">
     <label for="s-note">Note</label><input id="s-note" value="${esc(x.note)}" placeholder="meet 10:00 at the car">
     <div id="s-cook-wrap"><label for="s-cook">Who cooks</label><select id="s-cook">${memberOpts(x.cook_id, '–')}</select></div>
-    <details ${x.participants?.length ? 'open' : ''}><summary class="muted" style="margin-top:0.75rem;font-weight:700">Not everyone? Pick who goes (optional)</summary>
-    <div class="emoji-grid" id="s-who" style="margin-top:0.4rem">${S.members.map(m => `<button data-m="${m.id}" class="${x.participants?.includes(m.id) ? 'on' : ''}" aria-pressed="${!!x.participants?.includes(m.id)}" aria-label="${esc(m.name)}">${m.emoji}</button>`).join('')}</div></details>
+
     ${!isNew && x.kind === 'meal' && S.ai ? `<button class="btn light block" id="s-shop" style="margin-top:0.75rem">${icon('cart')} Shopping list for this meal</button>` : ''}
     <div class="actions">
       ${isNew ? '<button class="btn ghost" data-close>Cancel</button>' : `<button class="btn danger" id="s-del">${icon('trash')} Delete</button>`}
       <button class="btn ember" id="s-save">Save</button>
     </div>
   `, (el, close) => {
-    const who = new Set(x.participants || []);
-    el.querySelectorAll('#s-who button').forEach(b => b.onclick = () => {
-      const id = Number(b.dataset.m);
-      who.has(id) ? who.delete(id) : who.add(id);
-      b.classList.toggle('on', who.has(id));
-      b.setAttribute('aria-pressed', who.has(id));
-    });
     const kindSel = $('#s-kind', el), cookWrap = $('#s-cook-wrap', el);
     const syncKind = () => { cookWrap.style.display = kindSel.value === 'meal' ? '' : 'none'; };
     kindSel.onchange = syncKind; syncKind();
-    $('#s-slot', el).onchange = e => { if (MEAL_SLOTS.includes(e.target.value) && isNew) { kindSel.value = 'meal'; syncKind(); } };
     const ideaSel = $('#s-idea', el);
     if (ideaSel) ideaSel.onchange = () => {
       const i = S.ideas.find(y => y.id === Number(ideaSel.value));
@@ -926,7 +1012,6 @@ function scheduleForm(x) {
         date: $('#s-date', el).value, slot: $('#s-slot', el).value, kind: kindSel.value,
         title: $('#s-title', el).value.trim(), note: $('#s-note', el).value.trim(),
         cook_id: kindSel.value === 'meal' && $('#s-cook', el).value ? Number($('#s-cook', el).value) : null,
-        participants: [...who],
       };
       if (ideaSel) body.idea_id = ideaSel.value ? Number(ideaSel.value) : null;
       if (!body.title) return toast('Give it a title', true);
@@ -1147,28 +1232,6 @@ function previewPlan(items) {
   });
 }
 
-function checkin() {
-  const planned = S.schedule.filter(s => s.date === todayIso() || s.date === ui.day).map(s => s.title);
-  sheet(`
-    <h2>Where are you?</h2>
-    <input id="c-text" placeholder="e.g. at the lake with the dogs" list="c-list" aria-label="Where are you">
-    <datalist id="c-list">${[...new Set([...planned, ...S.stays.map(s => s.name)])].map(t => `<option value="${esc(t)}">`).join('')}</datalist>
-    <p class="muted">Your phone location is shared once, only when you tap the button.</p>
-    <div class="actions"><button class="btn ghost" id="c-nogps">Text only</button><button class="btn ember" id="c-gps">${icon('locate')} Share location</button></div>
-  `, (el, close) => {
-    const send = async pos => {
-      await act(() => api('POST', '/api/checkin', { text: $('#c-text', el).value.trim(), lat: pos?.coords.latitude, lng: pos?.coords.longitude }), 'Checked in');
-      close();
-    };
-    $('#c-nogps', el).onclick = () => send(null);
-    $('#c-gps', el).onclick = e => {
-      e.currentTarget.innerHTML = '<span class="spinner"></span>';
-      if (!navigator.geolocation) return send(null);
-      navigator.geolocation.getCurrentPosition(send, () => { toast('Could not get location, sent text only', true); send(null); }, { enableHighAccuracy: true, timeout: 10000 });
-    };
-  });
-}
-
 async function busy(btn, label, fn) {
   const html = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> ${label}`;
@@ -1182,7 +1245,7 @@ document.addEventListener('click', async e => {
   if (!t || t.closest('#sheet-root')) return;
   const d = t.dataset;
 
-  if (d.mode) { setMode(d.mode); render(); window.scrollTo(0, 0); return toast(d.mode === 'trip' ? 'Trip mode: today at a glance' : 'Planning mode'); }
+  if (d.mode) { setMode(d.mode); render(); window.scrollTo(0, 0); return; }
   if (d.tab) { ui.tab = d.tab; ls.set('tab', d.tab); render(); requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, 0))); return; }
   if (d.stay) { ui.stayFilter = d.stay; return render(); }
   if (d.kind) { ui.kindFilter = d.kind; return render(); }
@@ -1204,7 +1267,7 @@ document.addEventListener('click', async e => {
     const days = tripDays();
     if (!days.length) return toast('Set stay dates in settings first', true);
     const firstDay = (i.stay_id && days.find(x => stayForDay(x)?.id === i.stay_id)) || ui.day || days[0];
-    return scheduleForm({ date: firstDay, slot: i.kind === 'activity' ? 'afternoon' : 'dinner', kind: i.kind === 'activity' ? 'activity' : 'meal', title: i.title, idea_id: i.id, participants: [] });
+    return scheduleForm({ date: firstDay, slot: i.kind === 'activity' ? 'afternoon' : 'evening', kind: i.kind === 'activity' ? 'activity' : 'meal', title: i.title, idea_id: i.id, participants: [] });
   }
   if (d.ideaMenu) {
     const i = S.ideas.find(x => x.id === Number(d.ideaMenu));
@@ -1214,10 +1277,8 @@ document.addEventListener('click', async e => {
       { label: `${icon('trash')} Delete`, cls: 'danger', run: async () => (await ask('Delete this idea for everyone?')) && act(() => api('DELETE', `/api/ideas/${i.id}`), 'Deleted') },
     ]);
   }
-  if (d.addSlot !== undefined) {
-    const slot = d.addSlot || 'afternoon';
-    return scheduleForm({ date: ui.day, slot, kind: MEAL_SLOTS.includes(slot) ? 'meal' : 'activity', title: '', participants: [] });
-  }
+  if (d.fill) return fillSheet(ui.day, d.fill);
+  if (d.addSlot !== undefined) return fillSheet(ui.day, 'afternoon');
   if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)));
   if (d.bdone) {
     const b = S.bring.find(x => x.id === Number(d.bdone));
@@ -1242,9 +1303,26 @@ document.addEventListener('click', async e => {
 
   switch (d.act) {
     case 'settings': return settingsSheet();
-    case 'easy': setEasy(!isEasy()); render(); return toast(isEasy() ? 'Easy view on' : 'Easy view off');
+    case 'easy': setEasy(!isEasy()); return render();
     case 'tovote': ui.toVote = !ui.toVote; return render();
     case 'archived': ui.showArchived = !ui.showArchived; return render();
+    case 'tip-next': ui.tipIdx = (ui.tipIdx || 0) + 1; if (ui.tipIdx >= planTipsLocal().filter(x => !dismissed().has(x.id)).length) ui.tipIdx = 0; return render();
+    case 'tip-off': { const off = dismissed(); off.add(ui.tipNow.id); ls.set('tips-off', JSON.stringify([...off].slice(-200))); return render(); }
+    case 'tip-swap': {
+      const w = ui.tipNow.swap;
+      ui.day = w.bDate;
+      return act(async () => {
+        await api('PATCH', `/api/schedule/${w.a}`, { date: w.bDate });
+        if (w.b) await api('PATCH', `/api/schedule/${w.b}`, { date: w.aDate });
+      }, w.b ? 'Swapped' : 'Moved');
+    }
+    case 'tip-do': {
+      const f = ui.tipNow.fill;
+      ui.day = f.date;
+      const i = f.idea && S.ideas.find(x => x.id === f.idea);
+      if (!i) return fillSheet(f.date, f.slot);
+      return act(() => api('POST', '/api/schedule', { date: f.date, slot: f.slot, title: i.title, idea_id: i.id, kind: i.kind === 'activity' ? 'activity' : 'meal', participants: [] }), `Planned for ${fmtDay(f.date)}`);
+    }
     case 'maybe': ui.maybeOpen = !ui.maybeOpen; return render();
     case 'others': ui.othersOpen = !ui.othersOpen; return render();
     case 'mic': return dictate($('#magic'), t);
@@ -1276,7 +1354,6 @@ document.addEventListener('click', async e => {
         previewPlan(r.items);
       });
     case 'say-day': return speak(daySpeech(ui.day));
-    case 'checkin': return checkin();
     case 'fit': return ui.fitMap?.();
   }
 });

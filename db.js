@@ -49,6 +49,7 @@ export function openDb(path = ':memory:') {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
   // migrations
+  db.exec("UPDATE schedule SET slot = 'morning' WHERE slot = 'breakfast'; UPDATE schedule SET slot = 'afternoon' WHERE slot = 'lunch'; UPDATE schedule SET slot = 'evening' WHERE slot = 'dinner';");
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Black Forest & Vosges');
@@ -155,6 +156,9 @@ export function openDb(path = ':memory:') {
     updateBring: (id, data) => update('bring', id, pick(data, BRING_FIELDS)),
     deleteBring: id => db.prepare('DELETE FROM bring WHERE id = ?').run(id),
 
+    setSetting: (key, value) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value),
+    getSetting: key => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null,
+
     state() {
       const ideas = db.prepare(`SELECT i.*,
           COALESCE(SUM(v.value), 0) + 2 * COALESCE(SUM(v.star), 0) AS score
@@ -164,6 +168,7 @@ export function openDb(path = ':memory:') {
       for (const i of ideas) i.votes = votes.filter(v => v.idea_id === i.id).map(({ member_id, value, star }) => ({ member_id, value, star }));
       return {
         trip_name: db.prepare('SELECT value FROM settings WHERE key = ?').get('trip_name').value,
+        ai_tips: JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get('ai_tips')?.value || '[]'),
         stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
         members: db.prepare('SELECT id, name, emoji, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
         ideas,
