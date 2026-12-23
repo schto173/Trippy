@@ -1,5 +1,6 @@
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
+import { geocode, locate } from './locate.js';
 // AI helpers: link fetching, GLM calls (OpenAI-compatible), geocoding.
 const GLM_BASE_URL = (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '');
 const GLM_MODEL = process.env.GLM_MODEL || 'glm-5.3';
@@ -123,24 +124,6 @@ export async function glmJson(system, user, { timeoutMs = 90000 } = {}) {
 const parsePair = s => { const [lat, lng] = String(s).match(/-?\d+\.\d+/g).map(Number); return { lat, lng }; };
 const placeName = (place, title) => placeOf({ place, title: String(title || '').slice(0, 80) || null });
 
-/** Geocode with OpenStreetMap Nominatim. Returns {lat,lng} or null. */
-export async function geocode(q) {
-  if (!q) return null;
-  const hit = await geocodeOnce(q);
-  if (hit) return hit;
-  const parts = String(q).split(',').map(x => x.trim()).filter(Boolean);
-  return parts.length > 1 ? geocodeOnce(`${parts[0]}, ${parts.at(-1)}`).then(h => h || geocodeOnce(parts[0])) : null;
-}
-
-async function geocodeOnce(q) {
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=de,fr,ch,lu&q=${encodeURIComponent(q)}`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'trip-planner/1.0 (private group app)' }, signal: AbortSignal.timeout(6000) });
-    const [hit] = await res.json();
-    return hit ? { lat: Number(hit.lat), lng: Number(hit.lon) } : null;
-  } catch { return null; }
-}
-
 export function distanceKm(a, b) {
   const r = x => (x * Math.PI) / 180;
   const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
@@ -222,7 +205,13 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
   const ai = await glmJson(ideaSystem(ctx, people), parts.join('\n\n'));
 
   let coords = page?.coords || parseCoordsFromUrl(text);
-  if (!coords && ai.place) coords = isCoords(ai.place) ? parsePair(ai.place) : await geocode(ai.place);
+  // a web page can carry coordinates of something else (its office, another branch)
+  const near = nearestStay(coords, stays);
+  const doubtful = coords && !isMapsLink(url) && near && distanceKm(coords, near) > 120;
+  if ((!coords || doubtful) && ai.place) {
+    const byName = isCoords(ai.place) ? parsePair(ai.place) : await locate({ place: ai.place, maps_url: url }, stays);
+    coords = byName || (doubtful ? null : coords);
+  }
   const stay = stays.find(s => s.name.toLowerCase() === String(ai.stay || '').toLowerCase()) || nearestStay(coords, stays);
   const pickEnum = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
   return {
@@ -269,7 +258,7 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
   const out = [];
   for (const i of (ai.ideas || []).slice(0, 8)) {
     if (!i?.title) continue;
-    const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await geocode(i.place);
+    const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await geocode(i.place, stays);
     const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
     out.push({
       kind: ['activity', 'restaurant', 'food'].includes(i.kind) ? i.kind : 'activity',

@@ -233,6 +233,7 @@ export function openDb(path = ':memory:') {
         ...(p && (!old.parking || old.parking_auto) && { parking: p.name, parking_lat: p.lat, parking_lng: p.lng, parking_auto: 1 }),
       });
     },
+    setPin: (id, p) => update('ideas', id, { lat: p?.lat ?? null, lng: p?.lng ?? null }),
     requestPhoto: id => update('ideas', id, { image_url: 'wanted', image_page: null, image_credit: null }),
     /** Result of the photo search; null means nothing fitted. */
     setPhoto: (id, p) => update('ideas', id, { image_url: p?.url || 'none', image_page: p?.page || null, image_credit: p?.credit || null }),

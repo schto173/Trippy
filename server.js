@@ -1,3 +1,4 @@
+import { geocode, locate, repairPins } from './locate.js';
 import { describeLink } from './staylinks.js';
 import crypto from 'node:crypto';
 import { groupIds } from './public/group.js';
@@ -58,6 +59,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   const findStarts = routes ? startQueue(db, () => notify()) : () => {};
   const background = () => { findStarts(); findPhotos(); };
   background(); // whatever is still missing
+  if (routes) repairPins(db).then(n => { if (n) { console.log(`map: corrected ${n} pins`); notify(); } }).catch(() => {});
   const notify = () => {
     ping();
     if (ai.aiEnabled()) { clearTimeout(tipsTimer); tipsTimer = setTimeout(checkPlan, tipsDelay); }
@@ -164,7 +166,11 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     return { id: db.addStayLink(id(req), { url, ...(await describeLink(url)) }) };
   }));
   app.delete('/api/stay-links/:id', wrap(req => { db.deleteStayLink(id(req)); }));
-  app.post('/api/geocode', wrap(async req => (await ai.geocode(req.body.q)) || { error: 'not found' }));
+  // q alone: a stay. With place / maps_url: an idea, looked up around the stays.
+  app.post('/api/geocode', wrap(async req => {
+    const { q, place, maps_url } = req.body || {};
+    return (q ? await geocode(q) : await locate({ place, maps_url }, db.state().stays)) || { error: 'not found' };
+  }));
 
   // Ideas
   app.post('/api/ideas', wrap(req => {
