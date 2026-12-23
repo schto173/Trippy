@@ -321,3 +321,18 @@ html.easy .tip { border: 2px solid #000; border-left-width: 8px; font-size: 1rem
 .pick small { display: block; color: var(--muted); font-weight: 600; }
 .pick > .ic:last-child { color: var(--ember); }
 html.easy .pick { border: 2px solid #000; }
+.navbtn { width: 100%; min-height: 3.75rem; font-size: 1.15rem; margin-top: 0.3rem; }
+.navbtn .ic { width: 1.6rem; height: 1.6rem; }
+.nowtag { text-transform: uppercase; letter-spacing: .04em; color: var(--forest); }
+.nowtag.live { color: #fff; background: var(--ember); padding: 0.05rem 0.45rem; border-radius: 0.4rem; }
+html.easy .navbtn { min-height: 4.5rem; font-size: 1.3rem; }
+.fab { position: fixed; right: 1rem; bottom: calc(var(--tabbar) + 1rem + env(safe-area-inset-bottom)); z-index: 650; width: 5rem; height: 5rem; border-radius: 50%; background: var(--ember); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem; font-weight: 800; font-size: 0.9rem; box-shadow: 0 4px 14px rgba(0,0,0,.35); border: 3px solid #fff; }
+.fab .ic { width: 1.9rem; height: 1.9rem; }
+.say { font-size: 1.15rem; font-weight: 600; line-height: 1.4; margin: 0.3rem 0 0.8rem; }
+.suggest { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.suggest .chip { white-space: normal; text-align: left; }
+.confirm { margin-top: 0.8rem; padding: 0.8rem; border-radius: 0.8rem; border: 2px solid var(--ember); background: var(--ember-soft); }
+.tabbar.with-ask { grid-template-columns: 1fr 1fr 1.25fr 1fr 1fr; }
+.tabbar .ask { margin-top: -1.4rem; align-self: start; justify-self: center; width: 4.6rem; height: 4.6rem; border-radius: 50%; background: var(--ember); color: #fff; border: 4px solid var(--paper); box-shadow: 0 3px 10px rgba(0,0,0,.3); font-weight: 800; font-size: 0.85rem; }
+.tabbar .ask .ic { width: 1.8rem; height: 1.8rem; stroke-width: 2.4; }
+.tabbar .ask::before { display: none; }

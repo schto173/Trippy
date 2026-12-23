@@ -184,6 +184,49 @@
     return out;
   }
 
+  // Rough stand-in for the real AI command interpreter (preview only).
+  function fakeCommand({ text = '', day: viewDay }) {
+    const t = text.toLowerCase().replace(/[.!?]/g, '');
+    const words = q => q.split(/\s+/).filter(w => w.length > 3);
+    const match = (list, key) => list.map(x => [x, words(t).filter(w => x[key].toLowerCase().includes(w)).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const days = []; for (let n = 5; n <= 12; n++) days.push(day(n));
+    const names = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const when = () => {
+      let d = null;
+      if (/tomorrow|morgen|demain/.test(t)) d = day(Math.max(5, days.indexOf(viewDay) + 6));
+      for (const [k, n] of names.entries()) if (t.includes(n)) d = days.find(x => new Date(x + 'T12:00').getDay() === k);
+      const slot = /morning/.test(t) ? 'morning' : /evening|night|dinner/.test(t) ? 'evening' : /afternoon/.test(t) ? 'afternoon' : null;
+      return { date: d, slot };
+    };
+    const me = 1;
+    if (/^(new idea|idea|add idea)\b/.test(t)) { const title = text.replace(/^(new idea|add idea|idea)\s*:?\s*/i, ''); return { say: `I'll add the idea “${title}”.`, actions: [{ type: 'add_idea', title, kind: /evening|dinner|fondue|eat/.test(t) ? 'food' : 'activity', confirm: true }] }; }
+    if (/(what|which).*(bring|have to)/.test(t)) return { say: '', actions: [{ type: 'read', what: 'bring', confirm: false }] };
+    if (/(read|top).*(idea)|which ideas/.test(t)) return { say: '', actions: [{ type: 'read', what: 'ideas', confirm: false }] };
+    if (/still free|what is free/.test(t)) return { say: '', actions: [{ type: 'read', what: 'day', confirm: false }] };
+    if (/packed|bought|got the|have the/.test(t)) { const b = match(st.bring, 'item'); if (b) return { say: `Ticked off ${b.item}.`, actions: [{ type: 'done', bring_id: b.id, confirm: false }] }; }
+    if (/bring|take care of|i'?ll get|add .* i bring/.test(t)) {
+      const b = !/^add/.test(t) && match(st.bring.filter(x => x.assignee_id !== me), 'item');
+      if (b) return { say: `Great, you bring ${b.item}.`, actions: [{ type: 'claim', bring_id: b.id, confirm: false }] };
+      const item = text.replace(/^(add|i'?ll bring|i bring)\s*(the\s)?/i, '').replace(/,?\s*i bring (it|them)\s*$/i, '').trim();
+      return { say: `I'll add ${item}, and you bring it.`, actions: [{ type: 'add_bring', item: item[0].toUpperCase() + item.slice(1), mine: true, confirm: true }] };
+    }
+    if (/(don'?t|do not|not) like|dislike|no to/.test(t)) { const i = match(st.ideas, 'title'); if (i) return { say: `Thumbs down for ${i.title}.`, actions: [{ type: 'vote', idea_id: i.id, value: -1, confirm: false }] }; }
+    if (/like|love|yes to|vote for/.test(t)) { const i = match(st.ideas, 'title'); if (i) return { say: `Thumbs up for ${i.title}.`, actions: [{ type: 'vote', idea_id: i.id, value: 1, confirm: false }] }; }
+    if (/^move|swap|put .* (on|to)/.test(t)) {
+      const x = match(st.schedule, 'title') || (/this/.test(t) && st.schedule.find(y => y.date === viewDay));
+      const w = when();
+      if (x && (w.date || w.slot)) return { say: `I'll move ${x.title} to ${w.date ? new Date(w.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) : 'the same day'}${w.slot ? ` ${w.slot}` : ''}.`, actions: [{ type: 'move', schedule_id: x.id, ...w, confirm: true }] };
+    }
+    if (/^plan|^schedule|^fill/.test(t)) {
+      const w = when(); const date = w.date || viewDay; const slot = w.slot || 'afternoon';
+      const used = new Set(st.schedule.map(x => x.idea_id));
+      const i = match(st.ideas, 'title') || state().ideas.find(y => !used.has(y.id) && y.kind === 'activity');
+      if (i) return { say: `I'll plan ${i.title} on ${new Date(date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' })} ${slot}.`, actions: [{ type: 'plan', date, slot, idea_id: i.id, title: i.title, confirm: true }] };
+    }
+    if (/remove|delete|cancel/.test(t)) { const x = match(st.schedule, 'title'); if (x) return { say: `I'll remove ${x.title} from the plan.`, actions: [{ type: 'remove', schedule_id: x.id, confirm: true }] }; }
+    return { say: "Sorry, I didn't get that. In the preview I only understand simple commands, like the suggestions.", actions: [] };
+  }
+
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
     ['PATCH', /^\/api\/trip$/, (b) => { st.trip_name = b.trip_name; }],
@@ -233,6 +276,7 @@
     ['POST', /^\/api\/ai\/idea$/, async (b) => { await wait(900); return fakeIdea(b); }],
     ['POST', /^\/api\/ai\/brainstorm$/, async (b) => { await wait(1100); return { ideas: fakeBrainstorm(b) }; }],
     ['POST', /^\/api\/ai\/bring-from-plan$/, async () => { await wait(1000); return { items: fakeBringFromPlan() }; }],
+    ['POST', /^\/api\/ai\/command$/, async (b) => { await wait(600); return fakeCommand(b); }],
     ['POST', /^\/api\/ai\/shopping$/, async (b) => { await wait(800); return { items: fakeShopping(b) }; }],
     ['POST', /^\/api\/ai\/bring$/, async (b) => { await wait(700); return { items: fakeBring(b) }; }],
     ['POST', /^\/api\/ai\/plan$/, async (b) => { await wait(1000); return { items: fakePlan(b) }; }],

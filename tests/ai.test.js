@@ -101,3 +101,31 @@ test('planTips: nothing planned means no AI call; caps at 2 tips', async () => {
     assert.deepEqual(await planTips({ schedule: [{ id: 1, date: '2026-12-28', slot: 'evening', kind: 'meal', title: 'Raclette' }] }), [{ text: 'a' }, { text: 'b' }]);
   } finally { restore(); }
 });
+
+test('validateActions drops unknown types, bad ids and bad slots; marks confirm', async () => {
+  const { validateActions } = await import('../ai.js');
+  const st = { ideas: [{ id: 1 }], schedule: [{ id: 7 }], bring: [{ id: 3 }], days: ['2026-12-28', '2026-12-29'] };
+  const out = validateActions([
+    { type: 'claim', bring_id: '3' },
+    { type: 'vote', idea_id: 1, value: 5 },
+    { type: 'claim', bring_id: 99 },
+    { type: 'move', schedule_id: 7, date: '2026-12-29', slot: 'evening' },
+    { type: 'move', schedule_id: 7, date: '2027-05-01' },
+    { type: 'plan', date: '2026-12-28', slot: 'lunch', title: 'x' },
+    { type: 'rm -rf', x: 1 },
+  ], st);
+  assert.deepEqual(out.map(a => [a.type, a.confirm]), [['claim', false], ['vote', false], ['move', true]]);
+  assert.equal(out[0].bring_id, 3);
+  assert.equal(out[1].value, 1);
+});
+
+test('interpretCommand passes through validated actions', async () => {
+  const { interpretCommand } = await import('../ai.js');
+  const restore = mockGlm({ say: 'You bring the wine.', actions: [{ type: 'claim', bring_id: 3 }, { type: 'claim', bring_id: 4 }] });
+  try {
+    const r = await interpretCommand({ text: "I'll bring the wine", me: 1, tab: 'bring', today: '2026-12-23',
+      state: { stays: [], members: [{ id: 1, name: 'Tom' }], ideas: [], schedule: [], bring: [{ id: 3, item: 'Wine' }] } });
+    assert.equal(r.say, 'You bring the wine.');
+    assert.deepEqual(r.actions.map(a => a.bring_id), [3]);
+  } finally { restore(); }
+});

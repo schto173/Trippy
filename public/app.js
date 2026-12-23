@@ -60,24 +60,28 @@ function setMode(m) {
 }
 
 // ---------- speech ----------
-function speak(text) {
-  if (!('speechSynthesis' in window)) return toast('Read aloud is not available on this phone', true);
+function speak(text, onend) {
+  if (!('speechSynthesis' in window)) { toast('Read aloud is not available on this phone', true); return onend?.(); }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = navigator.language || 'en';
   u.rate = 0.95;
+  let done = false;
+  const fin = () => { if (!done) { done = true; onend?.(); } };
+  u.onend = fin; u.onerror = fin;
   speechSynthesis.speak(u);
 }
 const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
+let micBlocked = false; // remember a refusal: say it once, then stop trying
 /** Toggle dictation into a textarea. Falls back to the keyboard's own mic. */
-function dictate(textarea, btn) {
+function dictate(textarea, btn, { onDone, once = false } = {}) {
   if (rec) { rec.stop(); return; }
   if (!Rec) { textarea.focus(); return toast('Tap the mic on your keyboard to talk'); }
   const startText = textarea.value ? textarea.value.trim() + ' ' : '';
   rec = new Rec();
   rec.lang = navigator.language || 'en-US';
-  rec.continuous = true;
+  rec.continuous = !once;
   rec.interimResults = true;
   rec.onresult = e => {
     let t = '';
@@ -85,12 +89,22 @@ function dictate(textarea, btn) {
     textarea.value = startText + t;
     textarea.dispatchEvent(new Event('input'));
   };
-  rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { textarea.focus(); toast('Microphone blocked: use the mic on your keyboard', true); } };
+  rec.onerror = e => {
+    if (e.error !== 'not-allowed' && e.error !== 'service-not-allowed') return;
+    if (!micBlocked) toast('Microphone blocked: use the mic on your keyboard', true);
+    micBlocked = true;
+    textarea.focus();
+  };
   const wide = btn.classList.contains('mic-wide');
-  rec.onend = () => { rec = null; btn.classList.remove('live'); btn.setAttribute('aria-label', 'Start talking'); if (wide) btn.innerHTML = `${icon('mic')} Tap and talk`; };
+  rec.onend = () => {
+    rec = null; btn.classList.remove('live'); btn.setAttribute('aria-label', 'Start talking');
+    if (wide) btn.innerHTML = btn.dataset.idle || `${icon('mic')} Tap and talk`;
+    const said = textarea.value.trim();
+    if (onDone && said && said !== startText.trim()) onDone(said);
+  };
   try {
     rec.start(); btn.classList.add('live'); btn.setAttribute('aria-label', 'Stop talking');
-    if (wide) btn.innerHTML = `${icon('x')} Listening… tap when done`;
+    if (wide) { btn.dataset.idle ||= btn.innerHTML; btn.innerHTML = `${icon('x')} Listening… tap when done`; }
   }
   catch { rec = null; textarea.focus(); toast('Tap the mic on your keyboard to talk'); }
 }
@@ -176,6 +190,8 @@ const stayColor = s => `var(--stay-${Math.max(0, S.stays.indexOf(s)) % 3})`;
 const fmtDay = (d, long) => new Date(d + 'T12:00').toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
 const todayIso = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+/** Opens Google Maps and starts turn-by-turn navigation right away (Android). */
+const navUrl = (lat, lng, q) => `https://www.google.com/maps/dir/?api=1&destination=${lat != null ? `${lat},${lng}` : encodeURIComponent(q)}&dir_action=navigate`;
 const gmaps = (lat, lng, q) => lat != null ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 const ago = iso => {
   if (!iso) return '';
@@ -245,9 +261,9 @@ function render() {
     ${online ? '' : '<div class="banner">Offline: showing the last saved plan</div>'}
     ${DEMO ? '<div class="banner">Preview with sample data and simulated AI. You are 🦊 Tom.</div>' : ''}
     <main id="view"></main>
-    <nav class="tabbar" aria-label="Sections">
-      ${tabs
-        .map(([id, ic, l]) => `<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
+
+    <nav class="tabbar ${easy || ls.get('voice') === '1' ? 'with-ask' : ''}" aria-label="Sections">
+      ${tabs.map(([id, ic, l], n) => `${n === 2 && (easy || ls.get('voice') === '1') ? `<button class="ask" data-act="assistant" aria-label="Voice assistant: reads this screen and listens">${icon('mic')}<span>Ask</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
     </nav>`;
   ({ today: renderToday, ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
 }
@@ -658,7 +674,7 @@ function planItem(x) {
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
     ${where ? `<div class="row" style="margin-top:0.4rem">
-      <a class="right btn small ghost" href="${gmaps(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener">${icon('pin')} Go</a>
+      <a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.place || idea.title)}">${icon('nav')} Go</a>
     </div>` : ''}
   </div>`;
 }
@@ -753,23 +769,32 @@ function renderToday(view) {
   const before = today < days[0];
   const items = S.schedule.filter(s => s.date === d).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
   const now = isToday ? nowSlot() : -1;
-  const next = items.find(x => slotIdx(x.slot) >= now) || null;
+  // "Now" = what belongs to the current part of the day; otherwise the next thing coming up
+  const current = isToday ? items.find(x => slotIdx(x.slot) === now) : null;
+  const next = current || items.find(x => slotIdx(x.slot) >= now) || null;
+  const home = stayForDay(d);
   const tomorrow = S.schedule.filter(s => s.date === addDays(d, 1)).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
   const meals = items.filter(x => x.kind === 'meal' && x.cook_id);
   const idea = x => x?.idea_id && S.ideas.find(i => i.id === x.idea_id);
-  const goBtn = x => { const i = idea(x); return i && (i.lat != null || i.place) ? `<a class="btn ember" href="${gmaps(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('pin')} Take me there</a>` : ''; };
+  const goBtn = x => {
+    const i = idea(x);
+    if (!i || (i.lat == null && !i.place)) return '';
+    return `<a class="btn ember navbtn" href="${navUrl(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(i.place || i.title)}</a>`;
+  };
   const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
   view.innerHTML = `
     ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">The trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}. This is a preview of how trip mode will look.</div>` : ''}
     ${dayNav(d)}
     ${next ? `<div class="card nextup">
-      <div class="muted">${isToday ? 'Next up' : 'First up'} · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
+      <div class="muted"><b class="nowtag ${current ? 'live' : ''}">${current ? 'Now' : isToday ? 'Next' : 'First up'}</b> · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
       <h2>${icon(ITEM_KINDS[next.kind]?.[0] || 'hike')} ${esc(next.title)}</h2>
       ${next.note ? `<p>${esc(next.note)}</p>` : ''}
       ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
-      <div class="row wrap">${goBtn(next)}<button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div>
+      ${goBtn(next)}
+      <div class="row wrap" style="margin-top:0.5rem"><button class="btn light grow" data-act="say-next">${icon('speak')} Read this</button><button class="btn light grow" data-act="say-day">${icon('plan')} Read the day</button></div>
     </div>` : `<div class="card nextup"><h2>${icon('rest')} ${items.length ? 'All done for today' : 'Nothing planned. Enjoy!'}</h2>
       <div class="row wrap"><button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div></div>`}
+    ${home?.lat != null ? `<a class="btn ghost block" style="margin-bottom:0.75rem" href="${navUrl(home.lat, home.lng)}" target="_blank" rel="noopener">${icon('home')} Navigate back to ${esc(home.name)}</a>` : ''}
 
     ${items.length ? `<div class="section-title">${icon('plan')} The day</div>
     <div class="card" style="padding:0.25rem 0.9rem">
@@ -778,7 +803,7 @@ function renderToday(view) {
         return `<div class="bring-row ${past ? 'done' : ''}" data-item-menu="${x.id}" role="button" tabindex="0">
           <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(ITEM_KINDS[x.kind]?.[0] || 'hike')}</span>
           <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}</div></div>
-          ${x === next ? '<span class="tag ok">next</span>' : ''}
+          ${x === next ? `<span class="tag ok">${current ? 'now' : 'next'}</span>` : ''}
         </div>`;
       }).join('')}
     </div>` : ''}
@@ -1123,6 +1148,7 @@ function settingsSheet() {
   sheet(`
     <h2>Trip settings</h2>
     <button class="switch ${isEasy() ? 'on' : ''}" id="t-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view on this phone<small>Large text, strong contrast, read-aloud buttons, fewer details</small></span></button>
+    <button class="switch ${ls.get('voice') === '1' ? 'on' : ''}" id="t-voice" aria-pressed="${ls.get('voice') === '1'}"><span class="knob"></span><span>Voice assistant button<small>Always on in easy view. Reads the screen and does what you say.</small></span></button>
     <label for="t-name">Trip name</label><input id="t-name" value="${esc(S.trip_name)}">
     <div class="section-title">${icon('home')} Stays (Airbnbs)</div>
     ${S.stays.map(s => `
@@ -1145,6 +1171,7 @@ function settingsSheet() {
     <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn ember" id="t-save">Save name</button></div>
   `, (el, close) => {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
+    $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => { await act(() => api('PATCH', '/api/trip', { trip_name: $('#t-name', el).value }), 'Saved'); close(); };
     const fields = id => {
       const card = el.querySelector(`[data-stay-card="${id}"]`);
@@ -1237,6 +1264,144 @@ async function busy(btn, label, fn) {
   btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> ${label}`;
   try { await fn(); } catch (e) { toast(e.message, true); }
   btn.disabled = false; btn.innerHTML = html;
+}
+
+// ---------- voice assistant ----------
+const nextUp = () => {
+  const today = todayIso();
+  const items = S.schedule.filter(x => x.date === today).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
+  const now = nowSlot();
+  return items.find(x => slotIdx(x.slot) === now) || items.find(x => slotIdx(x.slot) > now) || null;
+};
+function screenSummary() {
+  const tab = ui.tab;
+  if (tab === 'today') {
+    const x = ui.day === todayIso() ? nextUp() : S.schedule.filter(y => y.date === ui.day).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot))[0];
+    if (!x) return `${fmtDay(ui.day, true)}. Nothing planned. Enjoy!`;
+    const w = wx(x.date, x.slot);
+    const i = x.idea_id && S.ideas.find(y => y.id === x.idea_id);
+    return `${slotIdx(x.slot) === nowSlot() && x.date === todayIso() ? 'Now' : 'Next'}: ${x.title}, ${x.slot}.${w ? ` Weather: ${WX[w][1]}.` : ''}${i?.lat != null || i?.place ? ' Say "navigate" to get directions.' : ''}`;
+  }
+  if (tab === 'plan' || tab === 'map') return daySpeech(ui.day);
+  if (tab === 'ideas') {
+    const live = S.ideas.filter(i => !i.archived);
+    const todo = live.filter(i => { const v = myVote(i); return !v.value && !v.star; });
+    return `${live.length} ideas. ${todo.length ? `${todo.length} are waiting for your vote, for example ${todo[0].title}.` : 'You voted on all of them.'} Top ideas: ${live.slice(0, 3).map(i => i.title).join(', ')}.`;
+  }
+  if (tab === 'bring') {
+    const mine = S.bring.filter(b => b.assignee_id === S.me && !b.done);
+    const open = S.bring.filter(b => b.assignee_id == null);
+    return `${mine.length ? `You still need to bring ${mine.map(b => b.item).join(', ')}.` : 'Your list is done.'} ${open.length ? `Nobody brings ${open.slice(0, 4).map(b => b.item).join(', ')}${open.length > 4 ? ' and more' : ''} yet.` : ''}`;
+  }
+  return '';
+}
+const SUGGEST = {
+  today: ["What's next?", 'Navigate there', 'Read the whole day', 'Move this to tomorrow'],
+  plan: ['Read the day', 'Plan the top idea in the afternoon', 'Move sledging to tomorrow', 'What is still free?'],
+  ideas: ['Read the top ideas', 'I like the lake walk', 'New idea: fondue evening', 'Which ideas did I not vote on?'],
+  bring: ['What do I have to bring?', "I'll bring the wine", 'I packed the sledges', 'Add snow chains, I bring them'],
+  map: ['Read the day', 'Navigate to the Airbnb'],
+};
+const isYes = t => /^(yes|yeah|yep|ok|okay|sure|do it|ja|jo|oui|si|gerne|klar)\b/i.test(t.trim());
+
+/** Run one action through the normal API. Returns a spoken result or a navigation target. */
+async function runAction(a) {
+  const idea = id => S.ideas.find(i => i.id === id);
+  const sch = id => S.schedule.find(x => x.id === id);
+  switch (a.type) {
+    case 'vote': await api('POST', `/api/ideas/${a.idea_id}/vote`, { value: a.value }); return;
+    case 'star': await api('POST', `/api/ideas/${a.idea_id}/star`); return;
+    case 'claim': await api('POST', `/api/bring/${a.bring_id}/claim`); return;
+    case 'unclaim': await api('PATCH', `/api/bring/${a.bring_id}`, { assignee_id: null, done: false }); return;
+    case 'done': await api('PATCH', `/api/bring/${a.bring_id}`, { done: true }); return;
+    case 'add_need': await api('POST', `/api/bring`, { item: a.item, idea_id: a.idea_id, assignee_id: a.mine ? S.me : null }); return;
+    case 'add_bring': await api('POST', `/api/bring`, { item: a.item, assignee_id: a.mine ? S.me : null }); return;
+    case 'plan': {
+      const i = a.idea_id && idea(a.idea_id);
+      await api('POST', '/api/schedule', { date: a.date, slot: a.slot, idea_id: a.idea_id || null, title: a.title || i?.title || 'Plan', kind: a.kind || (i && i.kind !== 'activity' ? 'meal' : 'activity'), participants: [] });
+      ui.day = a.date; return;
+    }
+    case 'move': { const b = {}; if (a.date) b.date = a.date; if (a.slot) b.slot = a.slot; await api('PATCH', `/api/schedule/${a.schedule_id}`, b); if (a.date) ui.day = a.date; return; }
+    case 'remove': await api('DELETE', `/api/schedule/${a.schedule_id}`); return;
+    case 'add_idea': await api('POST', '/api/ideas', { title: a.title, description: a.description || '', kind: a.kind || 'activity' }); return;
+    case 'read': {
+      if (a.what === 'day') return { say: daySpeech(a.date || ui.day) };
+      const keep = ui.tab; ui.tab = { next: 'today', ideas: 'ideas', bring: 'bring' }[a.what] || keep;
+      const t = screenSummary(); ui.tab = keep; return { say: t };
+    }
+    case 'navigate': {
+      const x = a.schedule_id ? sch(a.schedule_id) : null;
+      const i = idea(a.idea_id || x?.idea_id);
+      const st = a.stay_id ? stay(a.stay_id) : null;
+      const p = i?.lat != null || i?.place ? { lat: i.lat, lng: i.lng, q: i.place, name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, name: st.name } : null;
+      return p ? { nav: p } : { say: 'I have no place for that.' };
+    }
+    case 'show': if (MODE_TABS[mode()].some(t => t[0] === a.tab)) ui.tab = a.tab; if (a.date) ui.day = a.date; return;
+  }
+}
+
+/** Quick answers that need no AI (and work offline). */
+function localCommand(t) {
+  const s = t.toLowerCase();
+  if (/^(what'?s next|next|was kommt|et après)/.test(s)) return { say: '', actions: [{ type: 'read', what: 'next' }] };
+  if (/^(read|lies|lis)\b.*\b(day|tag|jour)\b|^read the (whole )?day/.test(s)) return { say: '', actions: [{ type: 'read', what: 'day' }] };
+  if (/^(navigate|take me|bring mich|emmène)/.test(s)) {
+    if (/airbnb|house|home|haus|maison/.test(s)) { const st = stayForDay(ui.day || todayIso()); if (st) return { say: '', actions: [{ type: 'navigate', stay_id: st.id }] }; }
+    const x = nextUp() || S.schedule.filter(y => y.date === ui.day)[0];
+    if (x) return { say: '', actions: [{ type: 'navigate', schedule_id: x.id }] };
+  }
+  return null;
+}
+
+function assistant() {
+  if (rec) rec.stop();
+  sheet(`
+    <h2>${icon('mic')} Voice assistant</h2>
+    <p class="say" id="v-say" aria-live="polite">${esc(screenSummary())}</p>
+    <button class="btn block mic-wide" id="v-mic" style="background:var(--forest);color:#fff;border:0">${icon('mic')} Tap and speak</button>
+    <label for="v-text" class="sr">Command</label>
+    <div class="row" style="margin-top:0.6rem"><input id="v-text" placeholder="…or type a command"><button class="btn" id="v-go" aria-label="Do it">${icon('right')}</button></div>
+    <div id="v-out"></div>
+    <div class="section-title">Try saying</div>
+    <div class="suggest">${(SUGGEST[ui.tab] || SUGGEST.plan).map(t => `<button class="chip" data-say="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <button class="btn ghost block" data-close style="margin-top:0.8rem">Close</button>
+  `, (el, close) => {
+    const out = $('#v-out', el), sayEl = $('#v-say', el), input = $('#v-text', el), mic = $('#v-mic', el);
+    const tell = (text, then) => { sayEl.textContent = text; speak(text, then); };
+    const listen = onDone => dictate(input, mic, { once: true, onDone });
+    const handle = async text => {
+      input.value = text;
+      out.innerHTML = `<p class="muted"><span class="spinner"></span> ${esc(text)}</p>`;
+      let r = localCommand(text);
+      try { if (!r) r = S.ai ? await api('POST', '/api/ai/command', { text, tab: ui.tab, day: ui.day, today: todayIso() }) : { say: 'Sorry, the assistant needs AI on the server for that.', actions: [] }; }
+      catch (e) { out.innerHTML = ''; return tell(`Sorry, that didn't work: ${e.message}`); }
+      const now = r.actions.filter(a => !a.confirm), later = r.actions.filter(a => a.confirm);
+      const said = [];
+      let nav = null;
+      for (const a of now) { try { const x = await runAction(a); if (x?.say) said.push(x.say); if (x?.nav) nav = x.nav; } catch (e) { said.push(e.message); } }
+      if (now.length) await refresh({ force: true });
+      out.innerHTML = nav ? `<a class="btn ember navbtn" href="${navUrl(nav.lat, nav.lng, nav.q)}" target="_blank" rel="noopener">${icon('nav')} Start navigation to ${esc(nav.name)}</a>` : '';
+      const head = [r.say, ...said].filter(Boolean).join(' ') || (r.actions.length ? 'Done.' : "Sorry, I didn't get that. Try one of the suggestions.");
+      if (!later.length) return tell(head + (nav ? ' Tap the big button to start navigation.' : ''));
+      out.innerHTML += `<div class="confirm"><b>${esc(r.say || 'Change the plan?')}</b>
+        <div class="row" style="margin-top:0.6rem"><button class="btn ember grow" id="v-yes">${icon('check')} Yes, do it</button><button class="btn ghost grow" id="v-no">${icon('x')} No</button></div></div>`;
+      const yes = async () => {
+        for (const a of later) { try { await runAction(a); } catch (e) { return tell(e.message); } }
+        await refresh({ force: true });
+        $('.confirm', el)?.remove();
+        tell('Done.');
+      };
+      $('#v-yes', el).onclick = yes;
+      $('#v-no', el).onclick = () => { $('.confirm', el)?.remove(); tell('Okay, nothing changed.'); };
+      tell(`${r.say || 'Change the plan?'} ${Rec && !micBlocked ? 'Say yes or no.' : 'Tap yes or no.'}`, () => { if (!Rec || micBlocked) return; input.value = ''; listen(t => (isYes(t) ? yes() : ($('.confirm', el)?.remove(), tell('Okay, nothing changed.')))); });
+    };
+    mic.onclick = () => { speechSynthesis?.cancel(); input.value = ''; listen(handle); };
+    $('#v-go', el).onclick = () => input.value.trim() && handle(input.value.trim());
+    input.onkeydown = e => { if (e.key === 'Enter' && input.value.trim()) handle(input.value.trim()); };
+    el.querySelectorAll('[data-say]').forEach(b => b.onclick = () => handle(b.dataset.say));
+    // read the screen, then start listening by itself
+    tell(`${screenSummary()} What would you like to do?`, () => { if (Rec && !micBlocked && $('#v-mic')) listen(handle); });
+  });
 }
 
 // ---------- events ----------
@@ -1354,6 +1519,8 @@ document.addEventListener('click', async e => {
         previewPlan(r.items);
       });
     case 'say-day': return speak(daySpeech(ui.day));
+    case 'say-next': return speak(screenSummary());
+    case 'assistant': return assistant();
     case 'fit': return ui.fitMap?.();
   }
 });

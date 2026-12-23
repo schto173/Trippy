@@ -5,7 +5,7 @@ const names = {
   hike: 'mountain-snow', food: 'utensils', cook: 'chef-hat', rest: 'sofa', travel: 'car',
   sun: 'sunrise', day: 'sun', cloud: 'cloud', rain: 'cloud-rain', swap: 'arrow-left-right', coffee: 'coffee', sandwich: 'sandwich', soup: 'soup', moon: 'moon', snow: 'snowflake',
   up: 'thumbs-up', down: 'thumbs-down', star: 'star', more: 'ellipsis', add: 'plus', check: 'check',
-  pin: 'map-pin', link: 'link', clock: 'clock', euro: 'euro', dog: 'dog', nodog: 'ban', home: 'house',
+  pin: 'map-pin', nav: 'navigation', link: 'link', clock: 'clock', euro: 'euro', dog: 'dog', nodog: 'ban', home: 'house',
   left: 'chevron-left', right: 'chevron-right', mic: 'mic', speak: 'volume-2', sparkle: 'sparkles', edit: 'pencil',
   users: 'users', hand: 'hand', cart: 'shopping-cart', trash: 'trash-2', archive: 'archive', locate: 'locate-fixed',
   eye: 'eye', x: 'x', list: 'list-checks', crown: 'crown',

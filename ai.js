@@ -84,25 +84,34 @@ export function extractJson(reply) {
   throw new AiError('AI reply had incomplete JSON');
 }
 
-export async function glmJson(system, user, { timeoutMs = 60000 } = {}) {
+const GLM_EFFORT = process.env.GLM_REASONING || 'low'; // GLM-5.x always thinks; low keeps answers quick
+
+export async function glmJson(system, user, { timeoutMs = 90000 } = {}) {
   if (!aiEnabled()) throw new AiError('AI is not configured (GLM_API_KEY missing)');
+  const send = extra => fetch(`${GLM_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.GLM_API_KEY}` },
+    body: JSON.stringify({
+      model: GLM_MODEL,
+      temperature: 0.2,
+      ...extra,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   let res;
   try {
-    res = await fetch(`${GLM_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.GLM_API_KEY}` },
-      body: JSON.stringify({
-        model: GLM_MODEL,
-        temperature: 0.2,
-        thinking: { type: 'disabled' },
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    res = await send({ reasoning_effort: GLM_EFFORT });
+    if (res.status === 400) res = await send({}); // model doesn't take that parameter: plain request
   } catch (e) {
     throw new AiError(`AI unreachable: ${e.message}`);
   }
-  if (!res.ok) throw new AiError(`AI error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  if (!res.ok) {
+    const body = await res.text();
+    let msg = body.slice(0, 200);
+    try { msg = JSON.parse(body).error?.message || msg; } catch {}
+    throw new AiError(res.status === 429 ? `AI quota used up for now (${msg})` : `AI error ${res.status}: ${msg}`);
+  }
   const data = await res.json();
   return extractJson(data.choices?.[0]?.message?.content);
 }
@@ -321,4 +330,76 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
     category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
     assignee_id: byName(i.who)?.id ?? null,
   }));
+}
+
+// ---------- voice assistant ----------
+export const ACTIONS = {
+  vote: ['idea_id', 'value'], star: ['idea_id'], claim: ['bring_id'], unclaim: ['bring_id'], done: ['bring_id'],
+  add_need: ['idea_id', 'item'], add_bring: ['item'], plan: ['date', 'slot'], move: ['schedule_id'],
+  remove: ['schedule_id'], add_idea: ['title'], read: ['what'], navigate: [], show: ['tab'],
+};
+const SAFE = new Set(['vote', 'star', 'claim', 'unclaim', 'done', 'read', 'navigate', 'show']);
+
+/** Keep only well-formed actions that point at things that exist. Marks which need a yes from the user. */
+export function validateActions(actions, { ideas = [], schedule = [], bring = [], days = [] }) {
+  const has = (list, id) => list.some(x => x.id === Number(id));
+  const out = [];
+  for (const a of Array.isArray(actions) ? actions.slice(0, 5) : []) {
+    if (!a || !ACTIONS[a.type] || !ACTIONS[a.type].every(k => a[k] !== undefined && a[k] !== null && a[k] !== '')) continue;
+    if ('idea_id' in a && a.idea_id != null && !has(ideas, a.idea_id)) continue;
+    if ('schedule_id' in a && a.schedule_id != null && !has(schedule, a.schedule_id)) continue;
+    if ('bring_id' in a && !has(bring, a.bring_id)) continue;
+    if (a.date && days.length && !days.includes(a.date)) continue;
+    if (a.slot && !SLOTS.includes(a.slot)) continue;
+    if (a.type === 'move' && !a.date && !a.slot) continue;
+    if (a.type === 'navigate' && a.idea_id == null && a.schedule_id == null && a.stay_id == null) continue;
+    const clean = { ...a };
+    for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (clean[k] != null) clean[k] = Number(clean[k]);
+    if (clean.type === 'vote') clean.value = Math.max(-1, Math.min(1, Math.trunc(Number(clean.value) || 0)));
+    for (const k of ['item', 'title', 'description']) if (clean[k]) clean[k] = String(clean[k]).slice(0, 80);
+    clean.confirm = !SAFE.has(clean.type);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * Turn a spoken command into app actions. The client runs safe ones directly and asks before changing the plan.
+ * Returns { say, actions }.
+ */
+export async function interpretCommand({ text, state, me, tab, day, today }) {
+  const days = [];
+  const dated = state.stays.filter(s => s.start_date && s.end_date);
+  if (dated.length) {
+    const end = dated.map(s => s.end_date).sort().at(-1);
+    for (let d = dated.map(s => s.start_date).sort()[0]; d <= end && days.length < 40;) {
+      days.push(d);
+      const x = new Date(d + 'T12:00Z'); x.setUTCDate(x.getUTCDate() + 1); d = x.toISOString().slice(0, 10);
+    }
+  }
+  const wd = d => new Date(d + 'T12:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const ctx = [
+    `Today: ${today} (${wd(today)}). The user (${state.members.find(m => m.id === me)?.name}) is on the "${tab}" screen looking at ${day || 'no day'}.`,
+    `Trip days: ${days.map(d => `${d} ${wd(d)}`).join('; ')}`,
+    `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}`,
+    `Ideas: ${state.ideas.filter(i => !i.archived).map(i => `#${i.id} ${i.title} (${i.kind}, ${i.score} pts)`).join('; ')}`,
+    `Plan: ${state.schedule.map(x => `#${x.id} ${x.date} ${x.slot}: ${x.title}${x.idea_id ? ` [idea #${x.idea_id}]` : ''}`).join('; ') || 'empty'}`,
+    `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
+  ].join('\n');
+  const ai = await glmJson(
+    `You are the voice assistant of a trip planner app, used by someone with low vision. Turn the spoken command into actions.
+Actions (JSON objects with "type"):
+- vote {idea_id, value: 1 like | -1 dislike | 0 clear}; star {idea_id} (the user's must-do)
+- claim {bring_id} (user brings it); unclaim {bring_id}; done {bring_id} (packed / bought)
+- add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine}
+- plan {date, slot: morning|afternoon|evening, idea_id or null, title, kind: activity|meal|downtime}
+- move {schedule_id, date?, slot?}; remove {schedule_id}
+- add_idea {title, description, kind: activity|restaurant|food}
+- read {what: day|next|ideas|bring, date?}; navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, date?}
+Use ids from the context. "I'll bring the wine" = claim if it is on the list, else add_bring with mine true.
+If the command is unclear, return no actions and ask a short question in "say".
+Reply with JSON only: {"say":"one short sentence to speak back, saying what you will do","actions":[...]}`,
+    `${ctx}\n\nCommand: ${text}`,
+  );
+  return { say: String(ai.say || '').slice(0, 300), actions: validateActions(ai.actions, { ...state, days }) };
 }
