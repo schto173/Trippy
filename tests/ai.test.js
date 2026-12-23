@@ -75,3 +75,20 @@ test('brainstorm splits into ideas and normalises fields', async () => {
     assert.deepEqual([ideas[1].kind, ideas[1].dogs, ideas[1].weather], ['activity', 'unknown', 'any']);
   } finally { restore(); }
 });
+
+test('extractIdea returns cleaned needs', async () => {
+  const restore = mockGlm({ kind: 'activity', title: 'Sledging', needs: [{ item: 'Sledges', category: 'gear' }, { item: 'Tea', category: 'drinks' }, {}] });
+  try {
+    const idea = await extractIdea({ text: 'sledging', stays: [] });
+    assert.deepEqual(idea.needs, [{ item: 'Sledges', qty: null, category: 'gear' }, { item: 'Tea', qty: null, category: 'other' }]);
+  } finally { restore(); }
+});
+
+test('suggestNeeds skips items already listed for the idea', async () => {
+  const { suggestNeeds } = await import('../ai.js');
+  const restore = mockGlm({ needs: [{ item: 'Sledges' }, { item: 'Dog towels', category: 'dogs' }] });
+  try {
+    const n = await suggestNeeds({ idea: { kind: 'activity', title: 'Sledging' }, existing: [{ item: 'sledges' }] });
+    assert.deepEqual(n.map(x => x.item), ['Dog towels']);
+  } finally { restore(); }
+});

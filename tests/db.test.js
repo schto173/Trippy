@@ -66,3 +66,16 @@ test('deleting an idea keeps the schedule item', () => {
   db.deleteIdea(id);
   assert.equal(db.state().schedule[0].idea_id, null);
 });
+
+test('idea needs become linked bring items; delete keeps claimed ones', () => {
+  const { db, a } = setup();
+  const id = db.addIdea(a.id, { title: 'Sledging', needs: [{ item: 'Sledges', qty: '2', category: 'gear' }, { item: 'Gloves' }, { qty: 'no item' }] });
+  let s = db.state();
+  assert.deepEqual(s.bring.map(b => [b.item, b.idea_id]).sort(), [['Gloves', id], ['Sledges', id]]);
+  const sled = s.bring.find(b => b.item === 'Sledges');
+  db.updateBring(sled.id, { assignee_id: a.id });
+  db.deleteIdea(id);
+  s = db.state();
+  assert.deepEqual(s.bring.map(b => [b.item, b.idea_id]), [['Sledges', null]]);
+});
+

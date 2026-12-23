@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS bring (
 
 const IDEA_FIELDS = ['kind', 'title', 'description', 'url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
-const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note'];
+const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
 
 const pick = (obj, fields) => {
@@ -48,6 +48,8 @@ export function openDb(path = ':memory:') {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  // migrations
+  if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Black Forest & Vosges');
     db.prepare('INSERT INTO stays (name) VALUES (?), (?)').run('Black Forest Airbnb', 'Vosges Airbnb');
@@ -90,15 +92,23 @@ export function openDb(path = ':memory:') {
     updateStay: (id, data) => update('stays', id, pick(data, STAY_FIELDS)),
     deleteStay: id => db.prepare('DELETE FROM stays WHERE id = ?').run(id),
     // ideas
+    /** data.needs (optional): [{item, qty, category}] saved as bring items linked to the idea. */
     addIdea(memberId, data) {
       const d = pick(data, IDEA_FIELDS);
       if (!d.title) throw new Error('title required');
-      return insert('ideas', { ...d, created_by: memberId });
+      const id = insert('ideas', { ...d, created_by: memberId });
+      for (const n of Array.isArray(data.needs) ? data.needs.slice(0, 30) : []) {
+        if (n?.item) insert('bring', { ...pick(n, ['item', 'qty', 'category']), idea_id: id, created_by: memberId });
+      }
+      return id;
     },
     updateIdea: (id, data) => update('ideas', id, pick({ ...data, archived: undefined }, IDEA_FIELDS)),
     archiveIdea: (id, archived = true) => db.prepare('UPDATE ideas SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id),
     deleteIdea(id) {
       db.prepare('DELETE FROM votes WHERE idea_id = ?').run(id);
+      // unclaimed needs go with the idea; claimed ones stay as general items
+      db.prepare('DELETE FROM bring WHERE idea_id = ? AND assignee_id IS NULL').run(id);
+      db.prepare('UPDATE bring SET idea_id = NULL WHERE idea_id = ?').run(id);
       db.prepare('UPDATE schedule SET idea_id = NULL WHERE idea_id = ?').run(id);
       db.prepare('DELETE FROM ideas WHERE id = ?').run(id);
     },
@@ -133,6 +143,14 @@ export function openDb(path = ':memory:') {
       const d = pick(data, BRING_FIELDS);
       if (!d.item) throw new Error('item required');
       return insert('bring', { ...d, created_by: memberId });
+    },
+    /** Take an open item. Fails if someone else took it first (no silent overwrite). */
+    claimBring(id, memberId) {
+      const r = db.prepare('UPDATE bring SET assignee_id = ? WHERE id = ? AND (assignee_id IS NULL OR assignee_id = ?)').run(memberId, id, memberId);
+      if (r.changes) return;
+      const b = db.prepare('SELECT b.item, m.name FROM bring b LEFT JOIN members m ON m.id = b.assignee_id WHERE b.id = ?').get(id);
+      if (!b) throw Object.assign(new Error('Item not found'), { status: 404 });
+      throw Object.assign(new Error(`${b.name} already brings ${b.item}`), { status: 409 });
     },
     updateBring: (id, data) => update('bring', id, pick(data, BRING_FIELDS)),
     deleteBring: id => db.prepare('DELETE FROM bring WHERE id = ?').run(id),

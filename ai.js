@@ -135,9 +135,16 @@ const IDEA_SYSTEM = `You help a group of 4 friends with 2 dogs plan a winter tri
 Turn the user's link content or note into ONE tidy idea card. Reply with JSON only:
 {"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English (what, why it's nice, practical tips)",
 "place":"searchable place name with town and country, or null","stay":"exact name of the closest stay from the list, or null",
-"duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow"}
+"duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
+"needs":[{"item":"thing the group must bring or buy for this","qty":"amount or null","category":"food|gear|dogs|other"}]}
 kind: restaurant = eating out, food = something to cook or buy, activity = everything else.
-Only say dogs "yes"/"no" if the source says so or it is obvious (e.g. forest walk = yes, most thermal spas = no).`;
+Only say dogs "yes"/"no" if the source says so or it is obvious (e.g. forest walk = yes, most thermal spas = no).
+needs: 0-8 concrete items to bring or buy (gear, clothes, dog stuff, ingredients when cooking). Restaurants usually need nothing. Skip what every holiday rental has.`;
+
+const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item).slice(0, 10).map(n => ({
+  item: String(n.item).slice(0, 80), qty: n.qty ? String(n.qty).slice(0, 40) : null,
+  category: ['food', 'gear', 'dogs', 'other'].includes(n.category) ? n.category : 'other',
+}));
 
 /** Turn a link and/or a free-text note into an idea draft. */
 export async function extractIdea({ url, text, stays = [] }) {
@@ -165,7 +172,19 @@ export async function extractIdea({ url, text, stays = [] }) {
     cost: ai.cost || null,
     dogs: pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'),
     weather: pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
+    needs: cleanNeeds(ai.needs),
   };
+}
+
+/** Suggest what an existing idea needs, skipping what is already listed for it. */
+export async function suggestNeeds({ idea, existing = [], people = 4 }) {
+  const ai = await glmJson(
+    `A group of ${people} friends with 2 dogs, winter trip with self-catering holiday rentals. List what they must bring or buy for this activity or meal: gear, clothes, dog stuff, ingredients. Skip what every rental has. Max 8.
+Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}`,
+    `${idea.kind}: ${idea.title}\n${idea.description || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
+  );
+  const have = new Set(existing.map(b => norm(b.item)));
+  return cleanNeeds(ai.needs).filter(n => !have.has(norm(n.item)));
 }
 
 /** Free brainstorm (often dictated, rambling) -> several idea drafts. */
@@ -174,7 +193,7 @@ export async function brainstorm({ text, stays = [] }) {
     `${IDEA_SYSTEM.split('Reply with JSON only:')[0]}
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","place":"searchable place or null","stay":"stay name or null","dogs":"yes|no|unknown","weather":"any|dry|snow"}]}`,
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","place":"searchable place or null","stay":"stay name or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"to bring or buy","qty":"or null","category":"food|gear|dogs|other"}]}]}`,
     text,
   );
   const out = [];
@@ -187,6 +206,7 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
       title: String(i.title).slice(0, 80), description: i.description || '', url: null, place: i.place || null,
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: null, cost: null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
+      needs: cleanNeeds(i.needs),
     });
   }
   return out;
@@ -218,7 +238,7 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
     out.push({
       item: String(i.item).slice(0, 80), qty: i.qty ? String(i.qty).slice(0, 40) : null,
       category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
-      assignee_id: null, note: src ? `for ${src.title}`.slice(0, 80) : null,
+      assignee_id: null, idea_id: src?.idea_id ?? null, note: src && !src.idea_id ? `for ${src.title}`.slice(0, 80) : null,
     });
   }
   return out;

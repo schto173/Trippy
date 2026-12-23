@@ -285,3 +285,20 @@ html.easy .modebar button { min-height: 3.25rem; }
 html.easy .nextup h2 { font-size: 1.7rem; }
 details summary { cursor: pointer; }
 a.btn { text-decoration: none; }
+.needs { margin-top: 0.6rem; padding: 0.55rem 0.6rem; border-radius: 0.75rem; background: var(--bg); }
+.needs-head { font-size: 0.85rem; font-weight: 800; display: flex; gap: 0.4rem; align-items: center; }
+.needs-head .count { font-weight: 600; color: var(--muted); }
+.needs-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.4rem; }
+.need { min-height: 2.4rem; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.65rem 0.2rem 0.3rem; border-radius: 999px; border: 1.5px dashed var(--ember); background: var(--paper); font-weight: 650; font-size: 0.9rem; }
+.need .who { width: 1.8rem; height: 1.8rem; border-radius: 50%; display: grid; place-items: center; background: var(--ember-soft); color: var(--ember); font-size: 1rem; }
+.need .who .ic { width: 1rem; height: 1rem; }
+.need small { color: var(--muted); font-weight: 600; }
+.need.taken { border-style: solid; border-color: var(--line); }
+.need.taken .who { background: var(--snow); }
+.need.mine { border-color: var(--moss); background: #e9f2e3; }
+.need.add { border: 1.5px solid var(--line); color: var(--forest); padding-left: 0.6rem; background: transparent; }
+#f-needs .need { padding-left: 0.65rem; border-style: solid; border-color: var(--line); }
+.group-head { display: flex; gap: 0.4rem; align-items: center; font-weight: 750; margin: 0.8rem 0.25rem 0.35rem; }
+.group-head .count { font-weight: 600; color: var(--muted); font-size: 0.85rem; }
+html.easy .need { min-height: 3rem; font-size: 1rem; border-width: 2px; }
+html.easy .needs { border: 2px solid #000; background: #fff; }

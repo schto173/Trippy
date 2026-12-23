@@ -10,7 +10,7 @@ before(async () => {
   await new Promise(r => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => server.close());
+after(() => { server.closeAllConnections?.(); server.close(); });
 
 const call = (method, p, body, token) => fetch(base + p, {
   method, headers: { 'Content-Type': 'application/json', ...(token ? { 'x-token': token } : {}) },
@@ -53,4 +53,30 @@ test('AI endpoint answers 503 when not configured; manual bring works', async ()
 test('missing title is a 400, not a crash', async () => {
   const { token } = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Max' })).json();
   assert.equal((await call('POST', '/api/ideas', {}, token)).status, 400);
+});
+
+test('claiming an item someone else took fails with their name', async () => {
+  const a = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Ann' })).json();
+  const b = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Ben' })).json();
+  const { ids: [itemId] } = await (await call('POST', '/api/bring', { item: 'Wine' }, a.token)).json();
+  assert.equal((await call('POST', `/api/bring/${itemId}/claim`, {}, a.token)).status, 200);
+  const r = await call('POST', `/api/bring/${itemId}/claim`, {}, b.token);
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /Ann already brings Wine/);
+});
+
+test('live events: other clients get a ping after a change', async () => {
+  const a = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Ann' })).json();
+  assert.equal((await fetch(`${base}/api/events?token=bad`)).status, 401);
+  const ctrl = new AbortController();
+  const res = await fetch(`${base}/api/events?token=${a.token}`, { signal: ctrl.signal });
+  const reader = res.body.getReader();
+  const read = async () => new TextDecoder().decode((await reader.read()).value);
+  const first = await read();
+  assert.match(first, /data: (\d+)/);
+  const v0 = Number(first.match(/data: (\d+)/)[1]);
+  await call('POST', '/api/bring', { item: 'Chocolate' }, a.token);
+  const next = await read();
+  assert.equal(Number(next.match(/data: (\d+)/)[1]), v0 + 1);
+  ctrl.abort();
 });

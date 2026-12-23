@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v3';
+  const KEY = 'trip-demo-v4';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -36,7 +36,7 @@
     const d = idea(4, { kind: 'restaurant', title: 'Ferme-auberge dinner', description: 'Munster cheese, tourte and blueberry tart in a mountain farm. Book ahead.', place: 'Hohneck, France', lat: 48.039, lng: 7.013, stay_id: 2, cost: '~30 €/person', dogs: 'unknown' });
     const e = idea(1, { title: 'Colmar Christmas market', description: 'Old town with canals, still decorated after Christmas. Busy, so go early.', place: 'Colmar, France', lat: 48.079, lng: 7.358, stay_id: 2, duration: 'half day', cost: 'free', dogs: 'yes', weather: 'dry' });
     const f = idea(4, { kind: 'food', title: 'Raclette night', description: 'Cook at home: raclette with potatoes, ham and pickles.', place: null, lat: null, lng: null, stay_id: null, cost: '~12 €/person' });
-    idea(2, { title: 'Snowshoe hike Hohneck', description: 'Guided snowshoe tour with view over the Alsace plain. Dogs not allowed on the tour.', place: 'Hohneck, France', lat: 48.039, lng: 7.013, stay_id: 2, duration: '3 h', cost: '25 €/person', dogs: 'no', weather: 'snow' });
+    const g = idea(2, { title: 'Snowshoe hike Hohneck', description: 'Guided snowshoe tour with view over the Alsace plain. Dogs not allowed on the tour.', place: 'Hohneck, France', lat: 48.039, lng: 7.013, stay_id: 2, duration: '3 h', cost: '25 €/person', dogs: 'no', weather: 'snow' });
     const v = (i, m, val, star = 0) => { const x = st.votes.find(y => y.idea_id === i && y.member_id === m); x ? Object.assign(x, { value: val, star }) : st.votes.push({ idea_id: i, member_id: m, value: val, star }); };
     v(b, 3, 1); v(b, 4, 1, 1); v(a, 2, 1, 1); v(a, 3, 1); v(c, 1, 1); v(d, 1, 1, 1); v(d, 2, 1); v(e, 3, -1); v(f, 2, 1); v(f, 3, 1);
     const s = (o) => st.schedule.push({ id: ++st.seq, idea_id: null, note: null, cook_id: null, participants: [], ...o });
@@ -46,9 +46,12 @@
     s({ date: day(6), slot: 'afternoon', kind: 'downtime', title: 'Sauna & nap' });
     s({ date: day(6), slot: 'dinner', kind: 'meal', title: 'Cook: Raclette night', idea_id: f, cook_id: 1 });
     s({ date: day(7), slot: 'afternoon', kind: 'activity', title: 'Sledging at Feldberg', idea_id: a, note: 'Leave 13:00, bring dog towels' });
-    const bring = (item, qty, category, assignee_id, done = 0, note = null) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note });
-    bring('Raclette machine', null, 'gear', 1, 0, 'for Raclette night'); bring('Raclette cheese', '1 kg', 'food', 1, 0, 'for Raclette night'); bring('Small potatoes', '1.5 kg', 'food', 4, 1, 'for Raclette night'); bring('Board games', null, 'gear', 4, 1);
-    bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1); bring('Sledges', '2', 'gear', 3);
+    const bring = (item, qty, category, assignee_id, done = 0, note = null, idea_id = null) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note, idea_id });
+    bring('Raclette machine', null, 'gear', 1, 0, null, f); bring('Raclette cheese', '1 kg', 'food', 1, 0, null, f); bring('Small potatoes', '1.5 kg', 'food', 4, 1, null, f); bring('Cornichons', '1 jar', 'food', null, 0, null, f);
+    bring('Sledges', '2', 'gear', 3, 0, null, a); bring('Waterproof gloves', 'everyone', 'gear', null, 0, null, a); bring('Thermos with tea', null, 'gear', null, 0, null, a);
+    bring('Dog leashes & poop bags', null, 'dogs', 2, 1, null, b); bring('Snacks for the walk', null, 'food', null, 0, null, b);
+    bring('Snowshoes (or rent there)', '4 pairs', 'gear', null, 0, null, g); bring('Gaiters', null, 'gear', null, 0, null, g); bring('Board games', null, 'gear', 4, 1);
+    bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1);
     bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3); bring('Coffee & tea', null, 'food', null); bring('Bluetooth speaker', null, 'gear', 1, 1);
     return st;
   }
@@ -92,7 +95,12 @@
       duration: /walk|hike|sled|ski/.test(t) ? '2-3 h' : null, cost: null,
       dogs: /no dogs|dogs not/.test(t) ? 'no' : /dog|hund|chien/.test(t) ? 'yes' : 'unknown',
       weather: /sled|ski|snow/.test(t) ? 'snow' : 'any',
+      needs: fakeNeeds(t, kind),
     };
+  }
+  function fakeNeeds(t, kind) {
+    for (const [re, list] of NEEDS) if (re.test(t)) return list.map(([item, qty, category]) => ({ item, qty, category }));
+    return kind === 'restaurant' ? [] : [{ item: 'Warm layers', qty: null, category: 'gear' }];
   }
   const RECIPES = {
     raclette: [['Raclette cheese', '1 kg'], ['Small potatoes', '1.5 kg'], ['Ham & salami', '400 g'], ['Cornichons', '1 jar'], ['Pearl onions', '1 jar'], ['White wine', '2 bottles']],
@@ -170,10 +178,12 @@
     ['POST', /^\/api\/ideas$/, (b) => {
       if (!b.title) throw err('title required');
       const id = ++st.seq; st.ideas.push({ id, kind: 'activity', dogs: 'unknown', weather: 'any', archived: 0, created_by: 1, ...clean(b) });
-      st.votes.push({ idea_id: id, member_id: 1, value: 1, star: 0 }); return { id };
+      st.votes.push({ idea_id: id, member_id: 1, value: 1, star: 0 });
+      for (const n of b.needs || []) if (n?.item) st.bring.push({ id: ++st.seq, item: n.item, qty: n.qty || null, category: n.category || 'other', assignee_id: null, done: 0, note: null, idea_id: id });
+      return { id };
     }],
     ['PATCH', /^\/api\/ideas\/(\d+)$/, (b, id) => { const { votes, score, ...rest } = clean(b); Object.assign(find(st.ideas, id), rest); }],
-    ['DELETE', /^\/api\/ideas\/(\d+)$/, (b, id) => { st.ideas = st.ideas.filter(x => x.id !== id); st.votes = st.votes.filter(v => v.idea_id !== id); st.schedule.forEach(x => { if (x.idea_id === id) x.idea_id = null; }); }],
+    ['DELETE', /^\/api\/ideas\/(\d+)$/, (b, id) => { st.bring = st.bring.filter(x => !(x.idea_id === id && x.assignee_id == null)); st.bring.forEach(x => { if (x.idea_id === id) x.idea_id = null; }); st.ideas = st.ideas.filter(x => x.id !== id); st.votes = st.votes.filter(v => v.idea_id !== id); st.schedule.forEach(x => { if (x.idea_id === id) x.idea_id = null; }); }],
     ['POST', /^\/api\/ideas\/(\d+)\/vote$/, (b, id) => {
       const v = st.votes.find(x => x.idea_id === id && x.member_id === 1);
       const value = Math.max(-1, Math.min(1, Number(b.value) || 0));
@@ -189,7 +199,18 @@
     ['POST', /^\/api\/schedule$/, (b) => { if (!b.title) throw err('title required'); const id = ++st.seq; st.schedule.push({ id, idea_id: null, note: null, cook_id: null, participants: [], ...clean(b) }); return { id }; }],
     ['PATCH', /^\/api\/schedule\/(\d+)$/, (b, id) => { Object.assign(find(st.schedule, id), clean(b)); }],
     ['DELETE', /^\/api\/schedule\/(\d+)$/, (b, id) => { st.schedule = st.schedule.filter(x => x.id !== id); }],
-    ['POST', /^\/api\/bring$/, (b) => ({ ids: (Array.isArray(b.items) ? b.items : [b]).map(i => { const id = ++st.seq; st.bring.push({ id, qty: null, category: 'other', assignee_id: null, done: 0, note: null, ...clean(i), done: i.done ? 1 : 0 }); return id; }) })],
+    ['POST', /^\/api\/bring$/, (b) => ({ ids: (Array.isArray(b.items) ? b.items : [b]).map(i => { const id = ++st.seq; st.bring.push({ id, qty: null, category: 'other', assignee_id: null, done: 0, note: null, idea_id: null, ...clean(i), done: i.done ? 1 : 0 }); return id; }) })],
+    ['POST', /^\/api\/bring\/(\d+)\/claim$/, (b, id) => {
+      const x = find(st.bring, id);
+      if (x.assignee_id != null && x.assignee_id !== 1) throw err(`${find(st.members, x.assignee_id).name} already brings ${x.item}`, 409);
+      x.assignee_id = 1;
+    }],
+    ['POST', /^\/api\/ai\/needs\/(\d+)$/, async (b, id) => {
+      await wait(800);
+      const i = find(st.ideas, id);
+      const have = new Set(st.bring.filter(x => x.idea_id === id).map(x => x.item.toLowerCase()));
+      return { needs: fakeNeeds(`${i.title} ${i.description}`.toLowerCase(), i.kind).filter(n => !have.has(n.item.toLowerCase())) };
+    }],
     ['PATCH', /^\/api\/bring\/(\d+)$/, (b, id) => { const x = clean(b); if ('done' in x) x.done = x.done ? 1 : 0; Object.assign(find(st.bring, id), x); }],
     ['DELETE', /^\/api\/bring\/(\d+)$/, (b, id) => { st.bring = st.bring.filter(x => x.id !== id); }],
     ['POST', /^\/api\/checkin$/, (b) => { Object.assign(find(st.members, 1), { checkin_text: b.text || null, checkin_lat: b.lat ?? 47.903, checkin_lng: b.lng ?? 8.106, checkin_at: stamp(0) }); }],
@@ -201,14 +222,34 @@
     ['POST', /^\/api\/ai\/plan$/, async (b) => { await wait(1000); return { items: fakePlan(b) }; }],
   ];
 
+  // Answers are deep copies, like JSON over the network: the app must never hold live references to demo state.
+  const copy = x => JSON.parse(JSON.stringify(x));
   window.DEMO_API = async (method, path, body) => {
-    if (path === '/api/join') return { token: 'demo', member: st.members[0] };
+    if (path === '/api/join') return copy({ token: 'demo', member: st.members[0] });
     for (const [m, re, fn] of routes) {
       const hit = method === m && path.match(re);
-      if (hit) { const r = await fn(body || {}, hit[1] && Number(hit[1])); save(); return r ?? { ok: true }; }
+      if (hit) { const r = await fn(body || {}, hit[1] && Number(hit[1])); save(); return copy(r ?? { ok: true }); }
     }
     throw err(`No demo route for ${method} ${path}`, 404);
   };
   window.DEMO_RESET = () => { st = seed(); save(); };
+  // Simulated friends: every ~25 s someone else takes an open item or votes, like a real group would.
+  setInterval(() => {
+    const open = st.bring.filter(b => b.assignee_id == null);
+    const who = st.members[1 + Math.floor(Math.random() * 3)];
+    if (open.length && Math.random() < 0.6) {
+      const b = open[Math.floor(Math.random() * open.length)];
+      b.assignee_id = who.id;
+      window.DEMO_NOTICE?.(`${who.emoji} ${who.name} will bring ${b.item}`);
+    } else {
+      const i = st.ideas[Math.floor(Math.random() * st.ideas.length)];
+      if (!i) return;
+      const v = st.votes.find(x => x.idea_id === i.id && x.member_id === who.id);
+      v ? (v.value = 1) : st.votes.push({ idea_id: i.id, member_id: who.id, value: 1, star: 0 });
+      window.DEMO_NOTICE?.(`${who.emoji} ${who.name} likes ${i.title}`);
+    }
+    save();
+    window.DEMO_CHANGED?.();
+  }, 25000);
   try { localStorage.setItem('token', 'demo'); } catch {}
 })();

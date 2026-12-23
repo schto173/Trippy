@@ -33,11 +33,27 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     return { token: m.token, member: { id: m.id, name: m.name, emoji: m.emoji } };
   }));
 
+  // Live updates (Server-Sent Events). EventSource can't send headers, so the token comes as a query param.
+  const clients = new Set();
+  let version = 0;
+  const notify = () => { version++; for (const c of clients) c.write(`data: ${version}\n\n`); };
+  app.get('/api/events', (req, res) => {
+    if (!db.memberByToken(req.query.token)) return res.status(401).end();
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    res.write(`retry: 3000\ndata: ${version}\n\n`);
+    clients.add(res);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+    req.on('close', () => { clearInterval(ping); clients.delete(res); });
+  });
+  app.locals.closeLive = () => { for (const c of clients) c.end(); clients.clear(); };
+
   // Everything below needs a token
   app.use('/api', (req, res, next) => {
     const me = db.memberByToken(req.get('x-token'));
     if (!me) return res.status(401).json({ error: 'Please join again' });
     req.me = me;
+    if (req.method !== 'GET' && !req.path.startsWith('/ai/') && req.path !== '/geocode') res.on('finish', () => { if (res.statusCode < 400) notify(); });
     next();
   });
 
@@ -72,6 +88,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     const items = Array.isArray(req.body.items) ? req.body.items : [req.body];
     return { ids: items.map(i => db.addBring(req.me.id, i)) };
   }));
+  app.post('/api/bring/:id/claim', wrap(req => { db.claimBring(id(req), req.me.id); }));
   app.patch('/api/bring/:id', wrap(req => { db.updateBring(id(req), req.body); }));
   app.delete('/api/bring/:id', wrap(req => { db.deleteBring(id(req)); }));
 
@@ -96,6 +113,12 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
   app.post('/api/ai/bring-from-plan', wrap(async () => {
     const s = db.state();
     return { items: await ai.bringFromPlan({ ...s, people: s.members.length || 4 }) };
+  }));
+  app.post('/api/ai/needs/:id', wrap(async req => {
+    const s = db.state();
+    const idea = s.ideas.find(i => i.id === id(req));
+    if (!idea) throw Object.assign(new Error('Idea not found'), { status: 404 });
+    return { needs: await ai.suggestNeeds({ idea, existing: s.bring.filter(b => b.idea_id === idea.id), people: s.members.length || 4 }) };
   }));
   app.post('/api/ai/shopping', wrap(async req => ({ items: await ai.shoppingList(req.body || {}) })));
   app.post('/api/ai/bring', wrap(async req => ({ items: await ai.parseBring({ text: req.body.text, members: db.state().members }) })));
