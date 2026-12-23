@@ -44,6 +44,9 @@ Optional: **⋯ → Find a photo** on an idea. It comes from the linked page or 
 ### Re-join links
 **⚙ → Re-join links**: every member can send their own or anyone else's link. Opening it signs that phone in as that person, without the trip code, so send it only to them.
 
+### Admin and installing
+Set `ADMIN_PASSWORD` in `.env`; with it, **⚙ → Add a person** creates a member whose link you send. People with a link need no password or trip code. **⚙ → Install the app on this phone** puts it on the home screen.
+
 ### Parking
 Optional per idea (**⋯ → Edit → Parking**: a name or a Google Maps link). When set, **Go**, **Navigate** and "go there" lead to the parking. Komoot routes fill it in by themselves.
 

@@ -359,6 +359,13 @@
     }],
     ['PATCH', /^\/api\/bring\/(\d+)$/, (b, id) => { const x = clean(b); if ('done' in x) x.done = x.done ? 1 : 0; Object.assign(find(st.bring, id), x); }],
     ['DELETE', /^\/api\/bring\/(\d+)$/, (b, id) => { st.bring = st.bring.filter(x => x.id !== id); }],
+    ['POST', /^\/api\/members$/, (b) => {
+      if (!b.name) throw err('name required');
+      if (st.members.some(m => m.name.toLowerCase() === b.name.toLowerCase())) throw err(`${b.name} is already in`, 409);
+      const id = Math.max(...st.members.map(m => m.id)) + 1;
+      st.members.push({ id, name: b.name, emoji: b.emoji || '🙂', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null });
+      return { id };
+    }],
     ['GET', /^\/api\/links$/, () => st.members.map(({ id, name, emoji }) => ({ id, name, emoji, token: `demo-${id}` }))],
     ['PUT', /^\/api\/group$/, (b) => {
       const mates = (b.member_ids || []).map(Number).filter(x => x !== 1);

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { groupIds } from './public/group.js';
 import express from 'express';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { startQueue } from './routes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false } = {}) {
+export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false, adminPassword = process.env.ADMIN_PASSWORD || '' } = {}) {
   const app = express();
   app.use(express.json({ limit: '200kb' }));
 
@@ -87,6 +88,22 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   }));
 
   app.get('/api/links', wrap(() => db.links()));
+
+  // whoever knows the admin password adds people; they get in by their link
+  const digest = v => crypto.createHash('sha256').update(String(v)).digest();
+  app.post('/api/members', wrap(async req => {
+    const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+    if (!adminPassword) fail(403, 'No admin password is set on the server');
+    if (!crypto.timingSafeEqual(digest(req.body?.admin_password || ''), digest(adminPassword))) {
+      await new Promise(r => setTimeout(r, 800)); // slow guessing down
+      fail(403, 'Wrong admin password');
+    }
+    const name = String(req.body.name || '').trim().slice(0, 30);
+    if (db.links().some(m => m.name.toLowerCase() === name.toLowerCase())) fail(409, `${name} is already in`);
+    const m = db.join(name, String(req.body.emoji || '').slice(0, 8));
+    notify();
+    return { id: m.id };
+  }));
 
   // Trip + stays
   app.patch('/api/trip', wrap(req => {

@@ -1474,6 +1474,47 @@ function bringForm(b = {}) {
   });
 }
 
+// kept for this visit only, so it is typed once when adding several people
+let adminPw = '';
+function addPersonSheet() {
+  sheet(`
+    <h2>Add a person</h2>
+    <label for="a-pw">Admin password</label><input id="a-pw" type="password" value="${esc(adminPw)}" autocomplete="current-password">
+    <label for="a-name">Their name</label><input id="a-name" maxlength="30" placeholder="e.g. Alex">
+    <label for="a-emoji">Animal</label><select id="a-emoji">${opts(EMOJIS.map(e => [e, e]), EMOJIS[S.members.length % EMOJIS.length])}</select>
+    <p class="muted">Then send them their link. They need no password or trip code.</p>
+    <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-save">Add</button></div>
+  `, el => {
+    $('#a-back', el).onclick = settingsSheet;
+    $('#a-save', el).onclick = async () => {
+      const name = $('#a-name', el).value.trim();
+      if (!name) return toast('Who is it?', true);
+      try {
+        await api('POST', '/api/members', { admin_password: $('#a-pw', el).value, name, emoji: $('#a-emoji', el).value });
+      } catch (e) { return toast(e.message, true); }
+      adminPw = $('#a-pw', el).value;
+      await refresh({ force: true });
+      toast(`${name} added`);
+      settingsSheet();
+    };
+  });
+}
+
+// Chrome hands us this when the app can be installed
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+window.addEventListener('appinstalled', () => { installPrompt = null; toast('Installed: look for “Trip” on your home screen'); });
+async function installApp() {
+  if (installPrompt) {
+    const p = installPrompt;
+    installPrompt = null;
+    p.prompt();
+    return;
+  }
+  toast(matchMedia('(display-mode: standalone)').matches ? 'You are already in the installed app'
+    : 'Open in Chrome, then menu ⋮ → “Add to Home screen”');
+}
+
 async function showLinks(box) {
   let links;
   try { links = await api('GET', '/api/links'); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
@@ -1500,7 +1541,9 @@ async function showLinks(box) {
 async function useRejoinLink() {
   const token = rejoinToken(location.hash);
   if (!token || DEMO) return;
-  history.replaceState(null, '', '/');
+  const inChatApp = /; wv\)|FBAN|FBAV|Instagram|Line\//.test(navigator.userAgent);
+  if (!inChatApp) history.replaceState(null, '', '/');
+  else toast('To install the app: menu ⋮ → “Open in Chrome”');
   const res = await fetch('/api/state', { headers: { 'x-token': token } }).catch(() => null);
   if (!res?.ok) return toast(res ? 'That link no longer works' : 'No connection, open the link again later', true);
   store.token = token;
@@ -1543,13 +1586,16 @@ function settingsSheet() {
     <div class="section-title">${icon('link')} Re-join links</div>
     <p class="muted">For a new phone or after logging out. Whoever opens a link is that person, so send it only to them.</p>
     <div class="card" id="t-links" style="padding:0.25rem 0.9rem"><p class="muted">Loading…</p></div>
+    <button class="btn light block" id="t-addperson">${icon('add')} Add a person (admin)</button>
+    <button class="btn light block" id="t-install" style="margin-top:0.5rem">${icon('home')} Install the app on this phone</button>
     ${DEMO ? '<button class="btn light block" id="demo-reset">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
-    <p class="muted">Install: Chrome menu ⋮ → “Add to Home screen”.</p>
     ${S.schedule.length ? '' : `<button class="btn ghost block" id="t-redo" style="margin-top:0.5rem">${icon('sparkle')} Run the trip setup again</button>`}
     <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn ember" id="t-save">Save trip details</button></div>
   `, (el, close) => {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
     showLinks($('#t-links', el));
+    $('#t-addperson', el).onclick = addPersonSheet;
+    $('#t-install', el).onclick = installApp;
     $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {
       await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved');
