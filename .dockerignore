@@ -2,4 +2,9 @@ node_modules
 data
 tests
 docs
+demo
+dist-demo
+deploy
+scripts
 .env
+.git
