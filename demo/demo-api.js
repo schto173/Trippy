@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v2';
+  const KEY = 'trip-demo-v3';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -18,8 +18,8 @@
     const st = {
       seq: 100, trip_name: 'Black Forest & Vosges',
       stays: [
-        { id: 1, name: 'Black Forest Airbnb', address: 'Hinterzarten', lat: 47.903, lng: 8.106, start_date: day(0), end_date: day(3) },
-        { id: 2, name: 'Vosges Airbnb', address: 'Gérardmer', lat: 48.073, lng: 6.878, start_date: day(3), end_date: day(7) },
+        { id: 1, name: 'Black Forest Airbnb', address: 'Hinterzarten', lat: 47.903, lng: 8.106, start_date: day(5), end_date: day(8) },
+        { id: 2, name: 'Vosges Airbnb', address: 'Gérardmer', lat: 48.073, lng: 6.878, start_date: day(8), end_date: day(12) },
       ],
       members: [
         { id: 1, name: 'Tom', emoji: '🦊', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null },
@@ -40,14 +40,14 @@
     const v = (i, m, val, star = 0) => { const x = st.votes.find(y => y.idea_id === i && y.member_id === m); x ? Object.assign(x, { value: val, star }) : st.votes.push({ idea_id: i, member_id: m, value: val, star }); };
     v(b, 3, 1); v(b, 4, 1, 1); v(a, 2, 1, 1); v(a, 3, 1); v(c, 1, 1); v(d, 1, 1, 1); v(d, 2, 1); v(e, 3, -1); v(f, 2, 1); v(f, 3, 1);
     const s = (o) => st.schedule.push({ id: ++st.seq, idea_id: null, note: null, cook_id: null, participants: [], ...o });
-    s({ date: day(0), slot: 'afternoon', kind: 'travel', title: 'Drive to Hinterzarten', note: 'Key box code in the group chat' });
-    s({ date: day(0), slot: 'dinner', kind: 'meal', title: 'Cook: pasta (easy first night)', cook_id: 2 });
-    s({ date: day(1), slot: 'morning', kind: 'activity', title: 'Lake Titisee winter walk', idea_id: b, participants: [1, 2, 3] });
-    s({ date: day(1), slot: 'afternoon', kind: 'downtime', title: 'Sauna & nap', participants: [2, 4] });
-    s({ date: day(1), slot: 'dinner', kind: 'meal', title: 'Cook: Raclette night', idea_id: f, cook_id: 1 });
-    s({ date: day(2), slot: 'afternoon', kind: 'activity', title: 'Sledging at Feldberg', idea_id: a, note: 'Leave 13:00, bring dog towels' });
-    const bring = (item, qty, category, assignee_id, done = 0) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note: null });
-    bring('Raclette machine', null, 'gear', 1); bring('Raclette cheese', '1 kg', 'food', 1); bring('Board games', null, 'gear', 4, 1);
+    s({ date: day(5), slot: 'afternoon', kind: 'travel', title: 'Drive to Hinterzarten', note: 'Key box code in the group chat' });
+    s({ date: day(5), slot: 'dinner', kind: 'meal', title: 'Cook: pasta (easy first night)', cook_id: 2 });
+    s({ date: day(6), slot: 'morning', kind: 'activity', title: 'Lake Titisee winter walk', idea_id: b, participants: [] });
+    s({ date: day(6), slot: 'afternoon', kind: 'downtime', title: 'Sauna & nap' });
+    s({ date: day(6), slot: 'dinner', kind: 'meal', title: 'Cook: Raclette night', idea_id: f, cook_id: 1 });
+    s({ date: day(7), slot: 'afternoon', kind: 'activity', title: 'Sledging at Feldberg', idea_id: a, note: 'Leave 13:00, bring dog towels' });
+    const bring = (item, qty, category, assignee_id, done = 0, note = null) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note });
+    bring('Raclette machine', null, 'gear', 1, 0, 'for Raclette night'); bring('Raclette cheese', '1 kg', 'food', 1, 0, 'for Raclette night'); bring('Small potatoes', '1.5 kg', 'food', 4, 1, 'for Raclette night'); bring('Board games', null, 'gear', 4, 1);
     bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1); bring('Sledges', '2', 'gear', 3);
     bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3); bring('Coffee & tea', null, 'food', null); bring('Bluetooth speaker', null, 'gear', 1, 1);
     return st;

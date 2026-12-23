@@ -43,6 +43,23 @@ function setEasy(on) {
 }
 setEasy(isEasy());
 
+// ---------- mode: planning before the trip, "on the trip" during it ----------
+const MODE_TABS = {
+  planning: [['ideas', 'idea', 'Ideas'], ['plan', 'plan', 'Plan'], ['bring', 'bring', 'Bring'], ['map', 'map', 'Map']],
+  trip: [['today', 'sun', 'Today'], ['map', 'map', 'Map'], ['bring', 'bring', 'Bring'], ['ideas', 'idea', 'Ideas']],
+};
+function autoMode() {
+  const days = S ? tripDays() : [];
+  return days.length && todayIso() >= days[0] && todayIso() <= days.at(-1) ? 'trip' : 'planning';
+}
+const mode = () => ls.get('mode') || autoMode();
+function setMode(m) {
+  m === autoMode() ? ls.del('mode') : ls.set('mode', m);
+  const tabs = MODE_TABS[m].map(t => t[0]);
+  ui.tab = m === 'trip' ? 'today' : (tabs.includes(ui.tab) ? ui.tab : 'ideas');
+  ls.set('tab', ui.tab);
+}
+
 // ---------- speech ----------
 function speak(text) {
   if (!('speechSynthesis' in window)) return toast('Read aloud is not available on this phone', true);
@@ -187,20 +204,29 @@ function render() {
   if (!ui.day || !days.includes(ui.day)) ui.day = days.includes(today) ? today : days[0] || null;
   const sub = days.length ? `${fmtDay(days[0])} – ${fmtDay(days.at(-1))}` : 'Set your dates in settings';
   const easy = isEasy();
+  const m = mode();
+  const tabs = MODE_TABS[m];
+  if (!tabs.some(t => t[0] === ui.tab)) ui.tab = tabs[0][0];
   app.innerHTML = `
     <header class="top">
+     <div class="toprow">
       <h1>${esc(S.trip_name)}<span class="sub">${sub} · ${S.members.map(x => x.emoji).join(' ')}</span></h1>
       <button class="icon-btn ${easy ? 'on' : ''}" data-act="easy" aria-label="${easy ? 'Turn off easy view' : 'Turn on easy view: large text'}" aria-pressed="${easy}">${icon('eye')}</button>
       <button class="icon-btn" data-act="settings" aria-label="Trip settings">${icon('settings')}</button>
+     </div>
+     <div class="modebar" role="group" aria-label="App mode">
+      <button class="${m === 'planning' ? 'on' : ''}" data-mode="planning" aria-pressed="${m === 'planning'}">${icon('idea')} Planning</button>
+      <button class="${m === 'trip' ? 'on' : ''}" data-mode="trip" aria-pressed="${m === 'trip'}">${icon('hike')} On the trip</button>
+     </div>
     </header>
     ${online ? '' : '<div class="banner">Offline: showing the last saved plan</div>'}
     ${DEMO ? '<div class="banner">Preview with sample data and simulated AI. You are 🦊 Tom.</div>' : ''}
     <main id="view"></main>
     <nav class="tabbar" aria-label="Sections">
-      ${[['ideas', 'idea', 'Ideas'], ['plan', 'plan', 'Plan'], ['bring', 'bring', 'Bring'], ['map', 'map', 'Map']]
+      ${tabs
         .map(([id, ic, l]) => `<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
     </nav>`;
-  ({ ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
+  ({ today: renderToday, ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
 }
 
 function renderJoin(app) {
@@ -262,13 +288,23 @@ function composeBox() {
 }
 
 function renderIdeas(view) {
+  const live = S.ideas.filter(i => !i.archived);
+  const unvoted = live.filter(i => { const v = myVote(i); return !v.value && !v.star; });
   const ideas = S.ideas.filter(i =>
+    (!ui.toVote || unvoted.includes(i)) &&
     (ui.showArchived || !i.archived) &&
     (ui.stayFilter === 'all' || String(i.stay_id) === ui.stayFilter) &&
     (ui.kindFilter === 'all' || (ui.kindFilter === 'food' ? i.kind !== 'activity' : i.kind === 'activity')));
   const scheduled = new Set(S.schedule.map(s => s.idea_id));
+  const planning = mode() === 'planning';
   view.innerHTML = `
     ${composeBox()}
+    ${planning && live.length ? `<div class="card votecount">
+      <div class="row"><b class="grow">${unvoted.length ? `${unvoted.length} idea${unvoted.length > 1 ? 's' : ''} waiting for your vote` : 'You voted on every idea'}</b>
+      ${unvoted.length || ui.toVote ? `<button class="btn small ${ui.toVote ? '' : 'ember'}" data-act="tovote">${ui.toVote ? 'Show all' : 'Vote now'}</button>` : icon('check')}</div>
+      <div class="progress"><div style="width:${(100 * (live.length - unvoted.length)) / live.length}%"></div></div>
+      <div class="muted" style="margin-top:0.35rem">${S.members.map(mm => `${mm.emoji} ${live.filter(i => i.votes.some(v => v.member_id === mm.id)).length}/${live.length}`).join(' · ')}</div>
+    </div>` : ''}
     <div class="chips" role="group" aria-label="Filter by stay">
       <button class="chip ${ui.stayFilter === 'all' ? 'on' : ''}" data-stay="all">All stays</button>
       ${S.stays.map(s => `<button class="chip ${ui.stayFilter === String(s.id) ? 'on' : ''}" data-stay="${s.id}"><span style="width:.6rem;height:.6rem;border-radius:50%;background:${stayColor(s)}"></span>${esc(s.name)}</button>`).join('')}
@@ -411,8 +447,6 @@ function renderPlan(view) {
 
 function planItem(x) {
   const idea = x.idea_id && S.ideas.find(i => i.id === x.idea_id);
-  const inIt = x.participants.includes(S.me);
-  const who = x.participants.length ? x.participants.map(face).join('') : '<span class="muted">everyone</span>';
   const kindIc = ITEM_KINDS[x.kind]?.[0] || 'hike';
   const where = idea?.lat != null || idea?.place;
   return `<div class="item ${x.kind}">
@@ -422,11 +456,10 @@ function planItem(x) {
     </div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
-    <div class="row" style="margin-top:0.4rem">
-      <span class="who" aria-label="Who joins">${who}</span>
+    ${x.participants.length || where ? `<div class="row" style="margin-top:0.4rem">
+      ${x.participants.length ? `<span class="muted">Only ${x.participants.map(face).join('')}</span>` : ''}
       ${where ? `<a class="right btn small ghost" href="${gmaps(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener">${icon('pin')} Go</a>` : ''}
-      <button class="btn small ${inIt ? '' : 'light'} ${where ? '' : 'right'}" data-join-item="${x.id}" aria-pressed="${inIt}">${inIt ? `${icon('check')} I'm in` : 'Join'}</button>
-    </div>
+    </div>` : ''}
   </div>`;
 }
 
@@ -482,6 +515,73 @@ function renderBring(view) {
       <div class="card" style="padding:0.25rem 0.9rem">${l.map(b => bringRow(b, 'other')).join('')}</div>`).join('') : ''}`;
 }
 
+// ----- Today (trip mode) -----
+const slotIdx = id => SLOTS.findIndex(s => s.id === id);
+function nowSlot() {
+  const h = new Date().getHours();
+  return h < 10 ? 0 : h < 12 ? 1 : h < 14 ? 2 : h < 18 ? 3 : h < 20 ? 4 : 5;
+}
+const mealItems = x => S.bring.filter(b => b.note && b.note.toLowerCase().includes(x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '').toLowerCase().slice(0, 12)));
+
+function renderToday(view) {
+  const days = tripDays();
+  if (!days.length) {
+    view.innerHTML = `<div class="empty">${icon('plan')}<p>No trip dates yet.</p><button class="btn" data-act="settings">${icon('settings')} Set up stays</button></div>`;
+    return;
+  }
+  const today = todayIso();
+  const d = ui.day;
+  const isToday = d === today;
+  const before = today < days[0];
+  const items = S.schedule.filter(s => s.date === d).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
+  const now = isToday ? nowSlot() : -1;
+  const next = items.find(x => slotIdx(x.slot) >= now) || null;
+  const tomorrow = S.schedule.filter(s => s.date === addDays(d, 1)).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
+  const meals = items.filter(x => x.kind === 'meal' && x.cook_id);
+  const idea = x => x?.idea_id && S.ideas.find(i => i.id === x.idea_id);
+  const goBtn = x => { const i = idea(x); return i && (i.lat != null || i.place) ? `<a class="btn ember" href="${gmaps(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('pin')} Take me there</a>` : ''; };
+  const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
+  view.innerHTML = `
+    ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">The trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}. This is a preview of how trip mode will look.</div>` : ''}
+    ${dayNav(d)}
+    ${next ? `<div class="card nextup">
+      <div class="muted">${isToday ? 'Next up' : 'First up'} · ${SLOTS[slotIdx(next.slot)].label}</div>
+      <h2>${icon(ITEM_KINDS[next.kind]?.[0] || 'hike')} ${esc(next.title)}</h2>
+      ${next.note ? `<p>${esc(next.note)}</p>` : ''}
+      ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
+      <div class="row wrap">${goBtn(next)}<button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div>
+    </div>` : `<div class="card nextup"><h2>${icon('rest')} ${items.length ? 'All done for today' : 'Nothing planned. Enjoy!'}</h2>
+      <div class="row wrap"><button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div></div>`}
+
+    ${items.length ? `<div class="section-title">${icon('plan')} The day</div>
+    <div class="card" style="padding:0.25rem 0.9rem">
+      ${items.map(x => {
+        const past = isToday && slotIdx(x.slot) < now;
+        return `<div class="bring-row ${past ? 'done' : ''}" data-item-menu="${x.id}" role="button" tabindex="0">
+          <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(ITEM_KINDS[x.kind]?.[0] || 'hike')}</span>
+          <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}${x.participants.length ? ` · only ${x.participants.map(face).join('')}` : ''}</div></div>
+          ${x === next ? '<span class="tag ok">next</span>' : ''}
+        </div>`;
+      }).join('')}
+    </div>` : ''}
+
+    ${meals.map(x => {
+      const its = mealItems(x);
+      return `<div class="section-title">${icon('cook')} ${esc(x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, ''))} <span class="count">${face(x.cook_id)} cooks</span></div>
+      <div class="card" style="padding:0.25rem 0.9rem">${its.length ? its.map(b => bringRow(b, 'other')).join('') : '<p class="muted">No shopping list linked to this meal.</p>'}</div>`;
+    }).join('')}
+
+    <div class="row" style="margin-top:0.9rem">
+      <button class="btn ember grow" data-act="checkin">${icon('locate')} I'm here</button>
+      <button class="btn light" data-add-slot="">${icon('add')} Add</button>
+    </div>
+    ${whoIsWhere()}
+
+    ${tomorrow.length ? `<div class="section-title">${icon('right')} Tomorrow</div>
+    <div class="card muted">${tomorrow.map(x => `${SLOTS[slotIdx(x.slot)].label}: <b>${esc(x.title)}</b>`).join('<br>')}</div>` : ''}`;
+  swipeDays(view);
+}
+
 // ----- Map tab -----
 function renderMap(view) {
   const days = tripDays();
@@ -490,20 +590,28 @@ function renderMap(view) {
   view.innerHTML = `
     ${days.length ? dayNav(d) : ''}
     <div class="row" style="margin-bottom:0.6rem">
-      <button class="btn ember grow" data-act="checkin">${icon('locate')} I'm here</button>
+      ${mode() === 'trip' ? `<button class="btn ember grow" data-act="checkin">${icon('locate')} I'm here</button>` : `<p class="muted grow" style="margin:0">Stays and every idea with a place. ${todayIdsNote(items)}</p>`}
       <button class="btn light" data-act="fit">${icon('map')} Fit</button>
     </div>
     <div id="map" role="application" aria-label="Map of stays, ideas and people"></div>
-    <div class="section-title">${icon('users')} Who is where</div>
+    ${mode() === 'trip' ? whoIsWhere() : ''}`;
+  mountMap(items);
+}
+
+const todayIdsNote = items => items.length ? 'Orange pins are planned this day.' : '';
+function whoIsWhere() {
+  return `<div class="section-title">${icon('users')} Who is where</div>
     <div class="card" style="padding:0.25rem 0.9rem">
       ${S.members.map(m => `<div class="bring-row"><span style="font-size:1.4rem">${m.emoji}</span>
         <div class="grow"><b>${esc(m.name)}</b><div class="muted">${m.checkin_at ? `${esc(m.checkin_text || 'Checked in')} · ${ago(m.checkin_at)}` : 'No check-in yet'}</div></div>
         ${m.checkin_lat != null ? `<a class="btn small ghost" href="${gmaps(m.checkin_lat, m.checkin_lng)}" target="_blank" rel="noopener" aria-label="Open ${esc(m.name)} in Maps">${icon('pin')}</a>` : ''}</div>`).join('')}
     </div>`;
+}
 
+function mountMap(items, el = 'map') {
   if (map) { map.remove(); map = null; }
   const demoBounds = [[47.55, 6.45], [48.75, 8.55]];
-  map = L.map('map', { zoomControl: false, ...(DEMO ? { minZoom: 7, maxZoom: 13, maxBounds: demoBounds } : {}) }).setView([48.0, 7.5], 8);
+  map = L.map(el, { zoomControl: false, ...(DEMO ? { minZoom: 7, maxZoom: 13, maxBounds: demoBounds } : {}) }).setView([48.0, 7.5], 8);
   L.tileLayer(DEMO ? 'tiles/{z}/{x}/{y}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: DEMO ? 13 : 18, maxNativeZoom: DEMO ? 11 : 18, minZoom: DEMO ? 7 : 0, bounds: DEMO ? demoBounds : undefined, attribution: '© OpenStreetMap' }).addTo(map);
   const pin = (html, cls, size = 34) => L.divIcon({ html: `<div class="pin ${cls}">${html}</div>`, className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
@@ -520,7 +628,7 @@ function renderMap(view) {
       .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng)}" target="_blank">Directions</a>`);
     if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
   }
-  for (const m of S.members) if (m.checkin_lat != null) {
+  if (mode() === 'trip') for (const m of S.members) if (m.checkin_lat != null) {
     L.marker([m.checkin_lat, m.checkin_lng], { icon: pin(m.emoji, 'person'), zIndexOffset: 1000, title: m.name }).addTo(map)
       .bindPopup(`<b>${esc(m.name)}</b><br>${esc(m.checkin_text || '')}<br>${ago(m.checkin_at)}`);
     pts.push([m.checkin_lat, m.checkin_lng]);
@@ -665,8 +773,8 @@ function scheduleForm(x) {
     <label for="s-title">Title</label><input id="s-title" value="${esc(x.title)}" placeholder="e.g. Raclette night, Nap & board games">
     <label for="s-note">Note</label><input id="s-note" value="${esc(x.note)}" placeholder="meet 10:00 at the car">
     <div id="s-cook-wrap"><label for="s-cook">Who cooks</label><select id="s-cook">${memberOpts(x.cook_id, '–')}</select></div>
-    <label>Who joins (none selected = everyone)</label>
-    <div class="emoji-grid" id="s-who">${S.members.map(m => `<button data-m="${m.id}" class="${x.participants?.includes(m.id) ? 'on' : ''}" aria-pressed="${!!x.participants?.includes(m.id)}" aria-label="${esc(m.name)}">${m.emoji}</button>`).join('')}</div>
+    <details ${x.participants?.length ? 'open' : ''}><summary class="muted" style="margin-top:0.75rem;font-weight:700">Not everyone? Pick who goes (optional)</summary>
+    <div class="emoji-grid" id="s-who" style="margin-top:0.4rem">${S.members.map(m => `<button data-m="${m.id}" class="${x.participants?.includes(m.id) ? 'on' : ''}" aria-pressed="${!!x.participants?.includes(m.id)}" aria-label="${esc(m.name)}">${m.emoji}</button>`).join('')}</div></details>
     ${!isNew && x.kind === 'meal' && S.ai ? `<button class="btn light block" id="s-shop" style="margin-top:0.75rem">${icon('cart')} Shopping list for this meal</button>` : ''}
     <div class="actions">
       ${isNew ? '<button class="btn ghost" data-close>Cancel</button>' : `<button class="btn danger" id="s-del">${icon('trash')} Delete</button>`}
@@ -946,10 +1054,11 @@ async function busy(btn, label, fn) {
 
 // ---------- events ----------
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button, [data-bedit]');
+  const t = e.target.closest('button, [data-bedit], [data-item-menu]');
   if (!t || t.closest('#sheet-root')) return;
   const d = t.dataset;
 
+  if (d.mode) { setMode(d.mode); render(); window.scrollTo(0, 0); return toast(d.mode === 'trip' ? 'Trip mode: today at a glance' : 'Planning mode'); }
   if (d.tab) { ui.tab = d.tab; ls.set('tab', d.tab); render(); window.scrollTo(0, 0); return; }
   if (d.stay) { ui.stayFilter = d.stay; return render(); }
   if (d.kind) { ui.kindFilter = d.kind; return render(); }
@@ -985,12 +1094,6 @@ document.addEventListener('click', async e => {
     return scheduleForm({ date: ui.day, slot, kind: MEAL_SLOTS.includes(slot) ? 'meal' : 'activity', title: '', participants: [] });
   }
   if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)));
-  if (d.joinItem) {
-    const x = S.schedule.find(y => y.id === Number(d.joinItem));
-    const p = new Set(x.participants);
-    p.has(S.me) ? p.delete(S.me) : p.add(S.me);
-    return act(() => api('PATCH', `/api/schedule/${x.id}`, { participants: [...p] }));
-  }
   if (d.bdone) {
     const b = S.bring.find(x => x.id === Number(d.bdone));
     return act(() => api('PATCH', `/api/bring/${b.id}`, { done: !b.done }));
@@ -1008,6 +1111,7 @@ document.addEventListener('click', async e => {
   switch (d.act) {
     case 'settings': return settingsSheet();
     case 'easy': setEasy(!isEasy()); render(); return toast(isEasy() ? 'Easy view on' : 'Easy view off');
+    case 'tovote': ui.toVote = !ui.toVote; return render();
     case 'archived': ui.showArchived = !ui.showArchived; return render();
     case 'others': ui.othersOpen = !ui.othersOpen; return render();
     case 'mic': return dictate($('#magic'), t);
