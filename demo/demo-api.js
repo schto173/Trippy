@@ -208,7 +208,7 @@
       const b = !/^add/.test(t) && match(st.bring.filter(x => x.assignee_id !== me), 'item');
       if (b) return { say: `Great, you bring ${b.item}.`, actions: [{ type: 'claim', bring_id: b.id, confirm: false }] };
       const item = text.replace(/^(add|i'?ll bring|i bring)\s*(the\s)?/i, '').replace(/,?\s*i bring (it|them)\s*$/i, '').trim();
-      return { say: `I'll add ${item}, and you bring it.`, actions: [{ type: 'add_bring', item: item[0].toUpperCase() + item.slice(1), mine: true, confirm: true }] };
+      return { say: `I'll add ${item}, and you bring it.`, actions: [{ type: 'add_bring', item: item[0].toUpperCase() + item.slice(1), mine: true, confirm: false }] };
     }
     if (/(don'?t|do not|not) like|dislike|no to/.test(t)) { const i = match(st.ideas, 'title'); if (i) return { say: `Thumbs down for ${i.title}.`, actions: [{ type: 'vote', idea_id: i.id, value: -1, confirm: false }] }; }
     if (/like|love|yes to|vote for/.test(t)) { const i = match(st.ideas, 'title'); if (i) return { say: `Thumbs up for ${i.title}.`, actions: [{ type: 'vote', idea_id: i.id, value: 1, confirm: false }] }; }

@@ -119,6 +119,13 @@ export async function glmJson(system, user, { timeoutMs = 90000 } = {}) {
 /** Geocode with OpenStreetMap Nominatim. Returns {lat,lng} or null. */
 export async function geocode(q) {
   if (!q) return null;
+  const hit = await geocodeOnce(q);
+  if (hit) return hit;
+  const parts = String(q).split(',').map(x => x.trim()).filter(Boolean);
+  return parts.length > 1 ? geocodeOnce(`${parts[0]}, ${parts.at(-1)}`).then(h => h || geocodeOnce(parts[0])) : null;
+}
+
+async function geocodeOnce(q) {
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=de,fr,ch,lu&q=${encodeURIComponent(q)}`;
     const res = await fetch(url, { headers: { 'User-Agent': 'trip-planner/1.0 (private group app)' }, signal: AbortSignal.timeout(6000) });
@@ -148,10 +155,10 @@ Turn the user's link content or note into ONE tidy idea card. Reply with JSON on
 "needs":[{"item":"thing the group must bring or buy for this","qty":"amount or null","category":"food|gear|dogs|other"}]}
 kind: restaurant = eating out, food = something to cook or buy, activity = everything else.
 Only say dogs "yes"/"no" if the source says so or it is obvious (e.g. forest walk = yes, most thermal spas = no).
-needs: 0-8 concrete items to bring or buy (gear, clothes, dog stuff, ingredients when cooking). Restaurants usually need nothing. Skip what every holiday rental has.`;
+needs: 0-6 shared things the group must bring or buy for this (gear, dog stuff, ingredients when cooking). Not personal clothing everyone packs anyway (jackets, boots, hats). Restaurants usually need nothing. Skip what every holiday rental has.`;
 
 const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item).slice(0, 10).map(n => ({
-  item: String(n.item).slice(0, 80), qty: n.qty ? String(n.qty).slice(0, 40) : null,
+  item: (s => s[0].toUpperCase() + s.slice(1))(String(n.item).trim().slice(0, 80)), qty: n.qty ? String(n.qty).slice(0, 40) : null,
   category: ['food', 'gear', 'dogs', 'other'].includes(n.category) ? n.category : 'other',
 }));
 
@@ -188,7 +195,7 @@ export async function extractIdea({ url, text, stays = [] }) {
 /** Suggest what an existing idea needs, skipping what is already listed for it. */
 export async function suggestNeeds({ idea, existing = [], people = 4 }) {
   const ai = await glmJson(
-    `A group of ${people} friends with 2 dogs, winter trip with self-catering holiday rentals. List what they must bring or buy for this activity or meal: gear, clothes, dog stuff, ingredients. Skip what every rental has. Max 8.
+    `A group of ${people} friends with 2 dogs, winter trip with self-catering holiday rentals. List the shared things they must bring or buy for this activity or meal: gear, dog stuff, ingredients. Not personal clothing everyone packs anyway (jackets, boots, gloves, hats). Skip what every rental has. Max 6.
 Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}`,
     `${idea.kind}: ${idea.title}\n${idea.description || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
   );
@@ -338,13 +345,17 @@ export const ACTIONS = {
   add_need: ['idea_id', 'item'], add_bring: ['item'], plan: ['date', 'slot'], move: ['schedule_id'],
   remove: ['schedule_id'], add_idea: ['title'], read: ['what'], navigate: [], show: ['tab'],
 };
-const SAFE = new Set(['vote', 'star', 'claim', 'unclaim', 'done', 'read', 'navigate', 'show']);
+const SAFE = new Set(['vote', 'star', 'claim', 'unclaim', 'done', 'add_need', 'add_bring', 'read', 'navigate', 'show']);
 
 /** Keep only well-formed actions that point at things that exist. Marks which need a yes from the user. */
 export function validateActions(actions, { ideas = [], schedule = [], bring = [], days = [] }) {
   const has = (list, id) => list.some(x => x.id === Number(id));
   const out = [];
-  for (const a of Array.isArray(actions) ? actions.slice(0, 5) : []) {
+  const idNum = v => (v == null || v === '' ? v : Number(String(v).replace(/[^\d]/g, '')) || null);
+  for (let a of Array.isArray(actions) ? actions.slice(0, 5) : []) {
+    if (a && typeof a === 'object' && (a.params || a.args)) a = { type: a.type || a.action, ...(a.params || a.args) }; // nested form
+    if (a && !a.type && a.action) a = { ...a, type: a.action };
+    if (a) for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (k in a) a = { ...a, [k]: idNum(a[k]) };
     if (!a || !ACTIONS[a.type] || !ACTIONS[a.type].every(k => a[k] !== undefined && a[k] !== null && a[k] !== '')) continue;
     if ('idea_id' in a && a.idea_id != null && !has(ideas, a.idea_id)) continue;
     if ('schedule_id' in a && a.schedule_id != null && !has(schedule, a.schedule_id)) continue;
@@ -401,5 +412,11 @@ If the command is unclear, return no actions and ask a short question in "say".
 Reply with JSON only: {"say":"one short sentence to speak back, saying what you will do","actions":[...]}`,
     `${ctx}\n\nCommand: ${text}`,
   );
-  return { say: String(ai.say || '').slice(0, 300), actions: validateActions(ai.actions, { ...state, days }) };
+  const raw = Array.isArray(ai.actions) ? ai.actions : [];
+  const actions = validateActions(raw, { ...state, days });
+  let say = String(ai.say || '').slice(0, 300);
+  if (raw.length && actions.length < raw.length) console.warn('assistant dropped actions:', JSON.stringify(raw));
+  if (raw.length && !actions.length) say = "Sorry, I couldn't do that. Could you say it a bit differently?";
+  else if (actions.length < raw.length) say += " Part of it I couldn't do.";
+  return { say, actions };
 }

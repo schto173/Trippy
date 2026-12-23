@@ -125,7 +125,24 @@ test('interpretCommand passes through validated actions', async () => {
   try {
     const r = await interpretCommand({ text: "I'll bring the wine", me: 1, tab: 'bring', today: '2026-12-23',
       state: { stays: [], members: [{ id: 1, name: 'Tom' }], ideas: [], schedule: [], bring: [{ id: 3, item: 'Wine' }] } });
-    assert.equal(r.say, 'You bring the wine.');
+    assert.equal(r.say, "You bring the wine. Part of it I couldn't do.");
     assert.deepEqual(r.actions.map(a => a.bring_id), [3]);
+  } finally { restore(); }
+});
+
+test('validateActions accepts "#5"-style ids and nested params', async () => {
+  const { validateActions } = await import('../ai.js');
+  const st = { ideas: [], schedule: [{ id: 5 }], bring: [{ id: 9 }], days: ['2026-12-30'] };
+  const out = validateActions([{ type: 'move', schedule_id: '#5', date: '2026-12-30', slot: 'morning' }, { action: 'claim', params: { bring_id: '#9' } }], st);
+  assert.deepEqual(out.map(a => [a.type, a.schedule_id ?? a.bring_id]), [['move', 5], ['claim', 9]]);
+});
+
+test('interpretCommand is honest when nothing could be done', async () => {
+  const { interpretCommand } = await import('../ai.js');
+  const restore = mockGlm({ say: 'Moved it!', actions: [{ type: 'move', schedule_id: 77, date: '2026-12-30' }] });
+  try {
+    const r = await interpretCommand({ text: 'move it', me: 1, tab: 'plan', today: '2026-12-23', state: { stays: [], members: [{ id: 1, name: 'Tom' }], ideas: [], schedule: [], bring: [] } });
+    assert.deepEqual(r.actions, []);
+    assert.match(r.say, /couldn't do that/);
   } finally { restore(); }
 });
