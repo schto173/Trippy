@@ -104,7 +104,7 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
-  for (const [col, type] of [['stay_id', 'INTEGER'], ['auto', 'TEXT']]) if (!db.prepare('PRAGMA table_info(schedule)').all().some(c => c.name === col)) db.exec(`ALTER TABLE schedule ADD COLUMN ${col} ${type}`);
+  for (const [col, type] of [['stay_id', 'INTEGER'], ['auto', 'TEXT'], ['pos', 'INTEGER']]) if (!db.prepare('PRAGMA table_info(schedule)').all().some(c => c.name === col)) db.exec(`ALTER TABLE schedule ADD COLUMN ${col} ${type}`);
   for (const col of ['hidden', 'worked']) if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} INTEGER DEFAULT 0`);
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -333,10 +333,19 @@ export function openDb(path = ':memory:') {
       }
     },
     cardOf: id => db.prepare('SELECT i.* FROM schedule s JOIN ideas i ON i.id = s.idea_id WHERE s.id = ?').get(id),
+    /** Dragged: into this part of the day (and day), in this order. */
+    moveSchedule(id, { date, slot, order = [] }) {
+      const x = db.prepare('SELECT * FROM schedule WHERE id = ?').get(id);
+      if (!x) throw Object.assign(new Error('This entry is gone'), { status: 404 });
+      api.updateSchedule(id, { ...(date && { date }), ...(slot && { slot }) });
+      const now = db.prepare('SELECT date, slot FROM schedule WHERE id = ?').get(id);
+      order.map(Number).forEach((n, k) => db.prepare('UPDATE schedule SET pos = ? WHERE id = ? AND date = ? AND slot = ?').run(k, n, now.date, now.slot));
+    },
     updateSchedule(id, data) {
       const old = db.prepare('SELECT * FROM schedule WHERE id = ?').get(id);
       if (!old) return;
       const d = pick(data, SCHED_FIELDS);
+      if ((d.slot && d.slot !== old.slot) || (d.date && d.date !== old.date)) update('schedule', id, { pos: null }); // its old position means nothing there
       if (old.auto) {
         if (d.date && d.date !== old.date) throw new Error('Check-in and check-out follow the dates of the stay. Change them under Settings, Stays');
         return update('schedule', id, pick(data, ['slot', 'note']));

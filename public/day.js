@@ -25,9 +25,9 @@ const atHome = (x, idea) => x.kind === 'downtime' || x.slot === 'breakfast' || i
 
 const near = (a, b) => Math.abs(a.lat - b.lat) < 0.0008 && Math.abs(a.lng - b.lng) < 0.0012; // about 90 m
 
-/** In one part of the day: first out of the old place, then the drive, then into the new one, then the rest. */
+/** In one part of the day: the order the group dragged things into (pos); else first out of the old place, then the drive, then into the new one, then the rest. */
 const step = x => ({ checkout: 0, checkin: 2 }[x.auto] ?? (x.kind === 'travel' ? 1 : 3));
-export const inOrder = items => [...items].sort((a, b) => ORDER.indexOf(a.slot) - ORDER.indexOf(b.slot) || step(a) - step(b) || a.id - b.id);
+export const inOrder = items => [...items].sort((a, b) => ORDER.indexOf(a.slot) - ORDER.indexOf(b.slot) || (a.pos ?? 999) - (b.pos ?? 999) || step(a) - step(b) || a.id - b.id);
 
 /** [{item, idea, n, lat, lng, name, assumed, home}] ; lat/lng are missing if nothing is known at all. */
 export function dayStops({ date, schedule = [], ideas = [], stays = [] }) {

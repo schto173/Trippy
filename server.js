@@ -208,6 +208,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.post('/api/schedule', wrap(async req => { const n = db.addSchedule(req.me.id, req.body); return { id: n, ...(await setPlace(n, req.body.where)) }; }));
   app.patch('/api/schedule/:id', wrap(async req => { db.updateSchedule(id(req), req.body); return setPlace(id(req), req.body.where); }));
   app.post('/api/ideas/:id/show', wrap(req => { db.showIdea(id(req)); }));
+  app.post('/api/schedule/:id/move', wrap(req => { db.moveSchedule(id(req), req.body || {}); }));
   app.delete('/api/schedule/:id', wrap(req => { db.deleteSchedule(id(req)); }));
 
   // Bring list

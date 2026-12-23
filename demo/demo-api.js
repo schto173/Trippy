@@ -367,6 +367,10 @@
     ['POST', /^\/api\/schedule$/, (b) => { if (!b.title) throw err('title required'); const id = ++st.seq; st.schedule.push({ id, idea_id: null, note: null, cook_id: null, participants: [], ...clean(b) }); ensureCards(st); where(id, b.where); return { id }; }],
     ['PATCH', /^\/api\/schedule\/(\d+)$/, (b, id) => { Object.assign(find(st.schedule, id), clean(b)); where(id, b.where); }],
     ['POST', /^\/api\/ideas\/(\d+)\/show$/, (b, id) => { Object.assign(find(st.ideas, id), { hidden: 0, archived: 0 }); }],
+    ['POST', /^\/api\/schedule\/(\d+)\/move$/, (b, id) => {
+      Object.assign(find(st.schedule, id), { slot: b.slot, date: b.date, pos: null });
+      (b.order || []).forEach((n, k) => { find(st.schedule, n).pos = k; });
+    }],
     ['DELETE', /^\/api\/schedule\/(\d+)$/, (b, id) => { st.schedule = st.schedule.filter(x => x.id !== id); }],
     ['POST', /^\/api\/bring$/, (b) => ({ ids: (Array.isArray(b.items) ? b.items : [b]).map(i => { const id = ++st.seq; st.bring.push({ id, qty: null, category: 'other', assignee_id: null, done: 0, note: null, idea_id: null, ...clean(i), done: i.done ? 1 : 0 }); return id; }) })],
     ['POST', /^\/api\/bring\/(\d+)\/claim$/, (b, id) => {

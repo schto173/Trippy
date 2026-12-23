@@ -196,7 +196,7 @@ async function act(fn, okMsg) {
 
 const isBusy = () => {
   const a = document.activeElement;
-  return rec || (a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName)) || !!$('.leaflet-popup');
+  return dragging || rec || (a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName)) || !!$('.leaflet-popup');
 };
 // redraw postponed remote changes as soon as the user is done typing
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !isBusy() && !$('#sheet-root').children.length) { pendingRender = false; render(); } }, 50));
@@ -571,6 +571,8 @@ function renderIdeas(view) {
   if (ta.value) grow();
 }
 
+const nudgeRow = x => (isEasy() ? `<div class="row" style="margin-bottom:0.6rem"><button class="btn small light grow" data-nudge="-1" data-item="${x.id}">${icon('up-small')} Earlier</button><button class="btn small light grow" data-nudge="1" data-item="${x.id}">${icon('down-small')} Later</button></div>` : '');
+
 /** Everything about one idea, and where you vote. With item: opened from the plan. voting: go on to the next one after a vote. */
 function ideaSheet(id, { item = null, voting = false } = {}) {
   const i = S.ideas.find(x => x.id === id);
@@ -591,6 +593,7 @@ function ideaSheet(id, { item = null, voting = false } = {}) {
   sheet(`
     <h2>${esc(i.title)}</h2>
     ${item ? `<button class="whenrow" data-item-menu="${item.id}">${icon('plan')}<span class="grow"><b>${fmtDay(item.date)}, ${SLOTS[slotIdx(item.slot)]?.label.toLowerCase()}</b>${item.note ? `<span class="muted">${esc(item.note)}</span>` : ''}</span>${icon('edit')} Edit</button>
+      ${nudgeRow(item)}
       ${stop?.assumed ? `<p class="muted where-guess">${icon('pin')} ${stop.name ? `Probably at ${esc(stop.name)}.` : 'No place yet.'} <button class="linkbtn" data-item-menu="${item.id}" data-where="1">Set the place</button></p>` : ''}` : ''}
     ${photoBlock(i)}
     ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ''}
@@ -834,11 +837,114 @@ function showDay() {
   const strip = $('.strip'), on = $('.strip .on');
   if (strip && on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - (strip.clientWidth - on.clientWidth) / 2;
 }
+// ---------- hold an entry to move it ----------
+let dragging = null;
+const HOLD = 380; // ms; a tap opens, a swipe scrolls, holding picks up
+const slotItems = (date, slot) => inOrder(S.schedule.filter(x => x.date === date && x.slot === slot));
+
+/** Saves a new position and offers Undo. order: ids of that part of the day, from top to bottom. */
+function moveItem(x, { date = x.date, slot, order }) {
+  const from = { date: x.date, slot: x.slot, order: slotItems(x.date, x.slot).map(y => y.id) };
+  const put = p => quick(() => {
+    const it = S.schedule.find(y => y.id === x.id);
+    Object.assign(it, { date: p.date, slot: p.slot, pos: null });
+    p.order.forEach((id, k) => { const y = S.schedule.find(z => z.id === id); if (y) y.pos = k; });
+  }, () => api('POST', `/api/schedule/${x.id}/move`, p), p === from ? 'Moved back' : `${x.title}: ${p.date !== from.date ? `${fmtDay(p.date)}, ` : ''}${SLOTS[slotIdx(p.slot)].label.toLowerCase()}`, p === from ? null : () => put(from));
+  return put({ date, slot, order });
+}
+/** One step up or down the day, for easy view where dragging is hard. */
+function nudge(x, dir) {
+  const own = slotItems(x.date, x.slot).map(y => y.id), k = own.indexOf(x.id);
+  if (own[k + dir] !== undefined) { own.splice(k, 1); own.splice(k + dir, 0, x.id); return moveItem(x, { slot: x.slot, order: own }); }
+  const next = SLOTS[slotIdx(x.slot) + dir];
+  if (!next) return toast(dir < 0 ? 'It is already the first' : 'It is already the last');
+  const there = slotItems(x.date, next.id).map(y => y.id);
+  return moveItem(x, { slot: next.id, order: dir < 0 ? [...there, x.id] : [x.id, ...there] });
+}
+
+function dragItems(card) {
+  let timer = null, start = null;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  const pick = (el, p) => {
+    stop();
+    const x = S.schedule.find(y => y.id === Number(el.dataset.openItem)), r = el.getBoundingClientRect();
+    if (!x) return;
+    const ghost = el.cloneNode(true);
+    ghost.className += ' ghost';
+    Object.assign(ghost.style, { width: `${r.width}px`, left: `${r.left}px`, top: `${r.top}px` });
+    document.body.append(ghost);
+    el.classList.add('lifted');
+    document.body.classList.add('moving');
+    navigator.vibrate?.(25);
+    dragging = { x, el, ghost, dx: p.clientX - r.left, dy: p.clientY - r.top, px: p.clientX, py: p.clientY, day: null };
+    const loop = () => {
+      if (!dragging) return;
+      const v = dragging.py < 130 ? -(130 - dragging.py) / 8 : dragging.py > innerHeight - 140 ? (dragging.py - innerHeight + 140) / 8 : 0;
+      if (v) { window.scrollBy(0, v); place(); }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  };
+  /** Puts the entry where the finger is; over a day at the top it goes to that day. */
+  const place = () => {
+    const d = dragging, y = d.py;
+    d.ghost.style.left = `${d.px - d.dx}px`; d.ghost.style.top = `${y - d.dy}px`;
+    d.day?.classList.remove('drop');
+    d.day = d.x.auto ? null : [...document.querySelectorAll('.strip button')].find(b => { const r = b.getBoundingClientRect(); return d.px >= r.left && d.px <= r.right && y >= r.top && y <= r.bottom && b.dataset.day !== d.x.date; }) || null;
+    d.day?.classList.add('drop');
+    if (d.day) return;
+    const rows = [...card.querySelectorAll('.slot')];
+    const row = rows.find(s => y < s.getBoundingClientRect().bottom) || rows.at(-1), box = $('.slotbox', row);
+    const before = [...box.querySelectorAll('.item:not(.lifted)')].find(i => { const r = i.getBoundingClientRect(); return y < r.top + r.height / 2; }) || [...box.children].find(c => !c.classList.contains('item'));
+    if (before ? d.el.nextElementSibling !== before || d.el.parentNode !== box : box.lastElementChild !== d.el) box.insertBefore(d.el, before || null);
+  };
+  const move = p => { Object.assign(dragging, { px: p.clientX, py: p.clientY }); place(); };
+  const end = ok => {
+    stop(); start = null;
+    if (!dragging) return;
+    const { x, el, ghost, day } = dragging;
+    const slot = el.closest('.slot').dataset.slot, order = [...el.parentNode.querySelectorAll('.item')].map(i => Number(i.dataset.openItem));
+    ghost.remove(); day?.classList.remove('drop'); document.body.classList.remove('moving');
+    dragging = null;
+    // the tap that ends a drag must not open the entry
+    const eat = e => { e.stopPropagation(); e.preventDefault(); };
+    document.addEventListener('click', eat, { capture: true, once: true });
+    setTimeout(() => document.removeEventListener('click', eat, { capture: true }), 350);
+    ls.set('dragged', '1');
+    const same = !day && slot === x.slot && order.join() === slotItems(x.date, x.slot).map(y => y.id).join();
+    if (!ok || same) return render();
+    if (day) return moveItem(x, { date: day.dataset.day, slot: x.slot, order: [...slotItems(day.dataset.day, x.slot).map(y => y.id), x.id] });
+    moveItem(x, { slot, order });
+  };
+  const down = (e, p) => {
+    const el = e.target.closest('.item[data-open-item]');
+    if (!el || e.target.closest('a')) return;
+    start = { x: p.clientX, y: p.clientY };
+    timer = setTimeout(() => pick(el, p), HOLD);
+  };
+  const far = p => start && Math.hypot(p.clientX - start.x, p.clientY - start.y) > 9;
+  card.addEventListener('touchstart', e => { if (e.touches.length === 1) down(e, e.touches[0]); else end(false); }, { passive: true });
+  card.addEventListener('touchmove', e => {
+    if (dragging) { e.preventDefault(); move(e.touches[0]); } else if (far(e.touches[0])) stop();
+  }, { passive: false });
+  card.addEventListener('touchend', e => { if (dragging) e.preventDefault(); end(true); });
+  card.addEventListener('touchcancel', () => end(false));
+  card.addEventListener('contextmenu', e => { if (dragging || timer) e.preventDefault(); });
+  // mouse, for a computer
+  card.addEventListener('mousedown', e => {
+    if (e.button) return;
+    down(e, e);
+    const mm = m => { if (dragging) move(m); else if (far(m)) stop(); };
+    const mu = () => { document.removeEventListener('mousemove', mm); document.removeEventListener('mouseup', mu); end(true); };
+    document.addEventListener('mousemove', mm); document.addEventListener('mouseup', mu);
+  });
+}
+
 function swipeDays(el) {
   let x0 = null, y0 = null;
   el.addEventListener('touchstart', e => { x0 = e.target.closest('.strip, .chips') ? null : e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   el.addEventListener('touchend', e => {
-    if (x0 == null) return;
+    if (x0 == null || dragging) return;
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
     x0 = null;
     if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx)) return;
@@ -864,9 +970,9 @@ function renderPlan(view) {
     <div class="card ${wx(d) ? `sky-${wx(d)}` : ''}" id="daycard">
       ${SLOTS.map(sl => {
         const its = inOrder(items.filter(x => x.slot === sl.id));
-        return `<div class="slot ${sl.meal ? 'meal-slot' : ''}">
+        return `<div class="slot ${sl.meal ? 'meal-slot' : ''}" data-slot="${sl.id}">
           <div class="slot-label">${icon(sl.icon)}${sl.label}${sl.meal ? '' : wxBadge(wx(d, sl.id))}</div>
-          <div>
+          <div class="slotbox">
             ${its.map(planItem).join('')}
             ${its.length
               ? (sl.meal ? '' : `<button class="add-slot" data-fill="${sl.id}">${icon('add')} Add more</button>`)
@@ -875,10 +981,12 @@ function renderPlan(view) {
         </div>`;
       }).join('')}
     </div>
+    ${items.length > 1 && !ls.get('dragged') ? `<p class="muted" style="text-align:center;margin:0 0 0.6rem">Hold an entry to move it, also onto another day</p>` : ''}
     <div class="row">
       ${S.ai && free.length ? `<button class="btn light grow" data-act="suggest-day">${icon('sparkle')} Fill ${free.length === SLOTS.length ? 'the whole day' : `${free.length} empty slot${free.length > 1 ? 's' : ''}`}</button>` : ''}
       <button class="btn light ${S.ai && free.length ? '' : 'grow'}" data-act="say-day" aria-label="Read this day aloud">${icon('speak')}${isEasy() || !S.ai || !free.length ? ' Read day' : ''}</button>
     </div>`;
+  dragItems($('#daycard')); // before swipeDays, so a drag never counts as a swipe
   swipeDays($('#daycard'));
 }
 
@@ -1586,6 +1694,7 @@ function transitSheet(x) {
   const s = stay(x.stay_id);
   sheet(`
     <h2>${esc(x.title)}</h2>
+    ${nudgeRow(x)}
     <p class="lead">${esc(s?.name)}${s?.address ? `<br><span class="muted">${esc(s.address)}</span>` : ''}</p>
     <div class="links">
       ${s?.lat != null ? `<a class="lnk" href="${esc(navUrl(s.lat, s.lng, s.address))}" target="_blank" rel="noopener">${icon('nav')} Navigate</a>` : ''}
@@ -1596,6 +1705,7 @@ function transitSheet(x) {
     <p class="muted">The day follows the dates of the stay. Change those under Settings, Stays.</p>
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="x-save">Save</button></div>
   `, (el, close) => {
+    el.querySelectorAll('[data-nudge]').forEach(b => b.onclick = async () => { await nudge(S.schedule.find(y => y.id === x.id), Number(b.dataset.nudge)); transitSheet(S.schedule.find(y => y.id === x.id)); });
     $('#x-save', el).onclick = async () => {
       await act(() => api('PATCH', `/api/schedule/${x.id}`, { slot: $('#x-slot', el).value, note: $('#x-note', el).value }), 'Saved');
       close();
@@ -2237,6 +2347,7 @@ document.addEventListener('click', async e => {
     ]);
   }
   if (d.fill) return fillSheet(ui.day, d.fill);
+  if (d.nudge) return nudge(S.schedule.find(x => x.id === Number(d.item)), Number(d.nudge));
   if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)), !!d.where);
   if (d.bdone) {
     const b = S.bring.find(x => x.id === Number(d.bdone));

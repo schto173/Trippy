@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayStops, dayRoute, homes, numbers, townOf } from '../public/day.js';
+import { dayStops, dayRoute, homes, inOrder, numbers, townOf } from '../public/day.js';
 import { openDb } from '../db.js';
 import { workOutQueue } from '../workout.js';
 
@@ -90,4 +90,21 @@ test('a day with one outing still starts at the stay', () => {
   const r = dayRoute(dayStops({ date: '2026-12-29', stays: [A], ideas: [falls], schedule: [x(1, 'morning', 'Falls', { idea_id: 5 })] }), A);
   assert.deepEqual([r.spots.map(s => numbers(s.stops.map(q => q.n))), r.legs.length], [['', '1'], 1]);
   assert.deepEqual(dayRoute([], A).spots, []);
+});
+
+test('dragging: new part of the day and order are kept; check-in stays on its date', () => {
+  const db = openDb(), me = db.join('Ann').id;
+  db.addStay({ name: 'Cabin', address: 'Hinterzarten', start_date: '2026-12-28', end_date: '2026-12-31' });
+  const add = (slot, title) => db.addSchedule(me, { date: '2026-12-28', slot, title });
+  const [a, b, c] = [add('morning', 'A'), add('afternoon', 'B'), add('afternoon', 'C')];
+  const day = d => inOrder(db.state().schedule.filter(s => s.date === d)).map(s => s.title[0] + s.slot[0]);
+  const inn = db.state().schedule.find(s => s.auto === 'checkin').id;
+  assert.deepEqual(day('2026-12-28'), ['Am', 'Ca', 'Ba', 'Ca']); // check-in first
+  db.moveSchedule(a, { slot: 'afternoon', order: [b, a, inn, c] });
+  assert.deepEqual(inOrder(db.state().schedule.filter(s => s.date === '2026-12-28')).map(s => s.id), [b, a, inn, c]);
+  db.moveSchedule(a, { date: '2026-12-29', slot: 'morning', order: [a] });
+  assert.deepEqual(day('2026-12-29'), ['Am']);
+  assert.throws(() => db.moveSchedule(inn, { date: '2026-12-29', slot: 'morning' }), /follow the dates/);
+  db.updateSchedule(b, { slot: 'evening' });
+  assert.equal(db.state().schedule.find(s => s.id === b).pos, null);
 });

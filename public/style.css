@@ -515,3 +515,12 @@ html.easy .actions .vote { flex: 1 1 30%; }
 html.easy .votenow { flex-wrap: wrap; } html.easy .votenow .btn { flex: 1 1 100%; }
 html.easy .actions .vote { padding: 0 0.3rem; }
 html.easy .actions .vote.star { flex: 1 1 100%; }
+
+/* ---------- moving plan entries ---------- */
+.item { -webkit-touch-callout: none; }
+.item.ghost { position: fixed; z-index: 2000; margin: 0; pointer-events: none; box-shadow: 0 10px 28px rgba(10,25,70,.35); transform: scale(1.03) rotate(-1deg); transition: none; }
+.item.lifted { opacity: .35; outline: 2px dashed var(--brand); outline-offset: 1px; }
+body.moving { -webkit-user-select: none; user-select: none; }
+body.moving .slot:has(.lifted) { background: var(--accent-soft); border-radius: 0.8rem; }
+body.moving .strip button { outline: 2px dashed var(--line); outline-offset: -2px; }
+body.moving .strip button.drop { outline: 3px solid var(--brand); transform: scale(1.12); }
