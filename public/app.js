@@ -1354,9 +1354,9 @@ async function saveIdea(body, draft) {
   const moved = (body.place || '') !== (draft.place || '') || (body.maps_url || '') !== (draft.maps_url || '');
   if (moved) { body.lat = null; body.lng = null; }
   if ((body.place || body.maps_url) && body.lat == null && body.kind !== 'food') {
-    const g = await api('POST', '/api/geocode', { place: body.place, maps_url: body.maps_url }).catch(() => ({}));
+    const g = await api('POST', '/api/geocode', { place: body.place, maps_url: body.maps_url }).catch(e => ({ down: e.message }));
     if (g.lat != null) { body.lat = g.lat; body.lng = g.lng; }
-    if (g.lat == null || g.approx) setTimeout(() => toast(g.approx ? 'The map only knows the town. Paste the Google Maps link for the exact spot' : 'Not found on the map. Paste its Google Maps link under Edit → Links', true), 900);
+    if (g.lat == null || g.approx) setTimeout(() => toast(g.down ? `Saved, but without a map pin: ${g.down}` : g.approx ? 'The map only knows the town. Paste the Google Maps link for the exact spot' : 'Not found on the map. Paste its Google Maps link under Edit → Links', true), 900);
   }
   return draft.id ? api('PATCH', `/api/ideas/${draft.id}`, body) : api('POST', '/api/ideas', body);
 }

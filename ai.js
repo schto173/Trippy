@@ -1,6 +1,6 @@
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
-import { geocode, locate } from './locate.js';
+import { tryLocate } from './locate.js';
 // AI helpers: link fetching, GLM calls (OpenAI-compatible), geocoding.
 const GLM_BASE_URL = (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '');
 const GLM_MODEL = process.env.GLM_MODEL || 'glm-5.3';
@@ -209,7 +209,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
   const near = nearestStay(coords, stays);
   const doubtful = coords && !isMapsLink(url) && near && distanceKm(coords, near) > 120;
   if ((!coords || doubtful) && ai.place) {
-    const byName = isCoords(ai.place) ? parsePair(ai.place) : await locate({ place: ai.place, maps_url: url }, stays);
+    const byName = isCoords(ai.place) ? parsePair(ai.place) : await tryLocate({ place: ai.place, maps_url: url }, stays);
     coords = byName || (doubtful ? null : coords);
   }
   const stay = stays.find(s => s.name.toLowerCase() === String(ai.stay || '').toLowerCase()) || nearestStay(coords, stays);
@@ -258,7 +258,7 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
   const out = [];
   for (const i of (ai.ideas || []).slice(0, 8)) {
     if (!i?.title) continue;
-    const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await geocode(i.place, stays);
+    const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await tryLocate({ place: i.place }, stays);
     const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
     out.push({
       kind: ['activity', 'restaurant', 'food'].includes(i.kind) ? i.kind : 'activity',
@@ -491,7 +491,7 @@ Reply with JSON only:
   const stays = [];
   for (const st of (Array.isArray(ai.stays) ? ai.stays : []).slice(0, 10)) {
     if (!st?.name && !st?.address) continue;
-    const g = st.address ? await geocode(st.address) : null;
+    const g = st.address ? await tryLocate({ place: st.address }) : null;
     stays.push({
       name: String(st.name || st.address).slice(0, 60), address: st.address ? String(st.address).slice(0, 160) : null,
       start_date: iso(st.start_date), end_date: iso(st.end_date), lat: g?.lat ?? null, lng: g?.lng ?? null,

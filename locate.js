@@ -18,12 +18,16 @@ async function search(q, { box, countries } = {}) {
   queue = new Promise(r => { release = r; });
   await turn;
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6000) });
-    const hits = (await res.json()).map(h => ({ lat: Number(h.lat), lng: Number(h.lon), known: Number(h.importance) || 0, label: String(h.display_name || '').split(',').slice(0, 3).join(',') }));
+    const get = () => fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6000) }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+    const answer = await get().catch(() => new Promise(r => setTimeout(r, process.env.NODE_ENV === 'test' ? 0 : 1500)).then(get));
+    const hits = answer.map(h => ({ lat: Number(h.lat), lng: Number(h.lon), known: Number(h.importance) || 0, label: String(h.display_name || '').split(',').slice(0, 3).join(',') }));
     if (cache.size > 500) cache.clear();
     cache.set(url, hits);
     return hits;
-  } catch { return []; } finally { setTimeout(release, process.env.NODE_ENV === 'test' ? 0 : 1000); }
+  } catch {
+    // down is not the same as "no such place"
+    throw Object.assign(new Error('The map search is not answering right now, try again in a moment'), { status: 503 });
+  } finally { setTimeout(release, process.env.NODE_ENV === 'test' ? 0 : 1000); }
 }
 
 const away = (p, spots) => Math.min(...spots.map(s => distanceKm(p, s)));
@@ -86,6 +90,9 @@ export async function locate({ place, maps_url }, stays = []) {
   }
   return geocode(place, stays);
 }
+
+/** Like geocode/locate for AI drafts: no pin when the search is down, the draft still works. */
+export const tryLocate = (idea, stays) => locate(idea, stays).catch(() => null);
 
 /** Once: look up again what sits suspiciously far from every stay, or only has a short link. */
 export async function repairPins(db) {

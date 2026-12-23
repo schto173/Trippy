@@ -52,3 +52,13 @@ test('pins that are far off are repaired once', async () => {
   assert.deepEqual(by, { A: 47.9, B: null, C: 48.0 });
   assert.equal(await repairPins(db), 0);
 });
+
+test('when the search is down, pins stay and the repair is tried again later', async () => {
+  const db = openDb();
+  for (const s of stays) db.addStay(s);
+  db.addIdea(db.join('Ann').id, { title: 'A', place: 'Somewhere else', lat: 52.52, lng: 13.4 });
+  globalThis.fetch = async () => { throw new Error('down'); };
+  await assert.rejects(repairPins(db));
+  assert.equal(db.state().ideas[0].lat, 52.52);
+  assert.equal(db.getSetting('pins_checked'), null);
+});

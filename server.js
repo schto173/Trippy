@@ -59,7 +59,9 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   const findStarts = routes ? startQueue(db, () => notify()) : () => {};
   const background = () => { findStarts(); findPhotos(); };
   background(); // whatever is still missing
-  if (routes) repairPins(db).then(n => { if (n) { console.log(`map: corrected ${n} pins`); notify(); } }).catch(() => {});
+  const repair = () => repairPins(db).then(n => { if (n) { console.log(`map: corrected ${n} pins`); notify(); } })
+    .catch(() => setTimeout(repair, 10 * 60_000).unref()); // search down: later, nothing is lost
+  if (routes) repair();
   const notify = () => {
     ping();
     if (ai.aiEnabled()) { clearTimeout(tipsTimer); tipsTimer = setTimeout(checkPlan, tipsDelay); }
