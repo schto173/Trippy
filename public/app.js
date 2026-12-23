@@ -2452,7 +2452,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { da
 setInterval(() => { if (!document.hidden) { dayChanged(); refresh(); } }, DEMO ? 15000 : 60000); // fallback if live updates drop
 connectLive();
 if (!DEMO && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+  navigator.serviceWorker.register('/service-worker', { scope: '/', updateViaCache: 'none' }).then(reg => {
     // an installed app can stay open for days: look for updates when it comes back to the front
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
   }).catch(() => {});

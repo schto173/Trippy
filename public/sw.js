@@ -6,9 +6,10 @@ const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipe
 
 self.addEventListener('install', e => {
   // Straight from the server: a CDN (Cloudflare) may tell phones to keep files for hours, and a new version
-  // must never be put together from old files. The ?v= also gets past the CDN's own copy.
+  // must never be put together from old files. The unique ?v= also gets past anything the CDN stored, such as an error.
+  const once = `${CACHE}-${Date.now()}`;
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(async p => {
-    const res = await fetch(`${p}?v=${CACHE}`, { cache: 'reload' });
+    const res = await fetch(`${p}?v=${once}`, { cache: 'reload' });
     if (!res.ok) throw new Error(`${p}: ${res.status}`);
     await c.put(p, res);
   }))).then(() => self.skipWaiting()));

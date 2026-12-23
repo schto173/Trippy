@@ -31,7 +31,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     if (fs.statSync(p).isFile()) print.update(f).update(fs.readFileSync(p));
   }
   const sw = fs.readFileSync(path.join(pub, 'sw.js'), 'utf8').replace('__VERSION__', print.digest('hex').slice(0, 10));
-  app.get('/sw.js', (req, res) => res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store' }).send(sw));
+  // The app asks for /service-worker: without .js Cloudflare never stores it, not even a 404 while we restart. /sw.js is for older installs.
+  app.get(['/service-worker', '/sw.js'], (req, res) => res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store' }).send(sw));
   // no-store for the app's own files: anything weaker gets stretched to hours by Cloudflare. The service worker does the caching.
   app.use(express.static(path.join(here, 'public'), {
     setHeaders: (res, p) => {
