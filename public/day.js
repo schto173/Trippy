@@ -21,7 +21,7 @@ export function homes(date, stays = []) {
 }
 
 /** Without a place of its own: eating in, breakfast and chilling are at the stay; anything else is where we just were. */
-const atHome = (x, idea) => x.kind === 'downtime' || x.slot === 'breakfast' || idea?.kind === 'food' || HOME.test(x.title || '');
+const atHome = (x, idea) => x.kind === 'downtime' || x.slot === 'breakfast' || idea?.kind === 'food' || idea?.kind === 'home' || HOME.test(x.title || '');
 
 const near = (a, b) => Math.abs(a.lat - b.lat) < 0.0008 && Math.abs(a.lng - b.lng) < 0.0012; // about 90 m
 

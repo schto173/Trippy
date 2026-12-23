@@ -13,8 +13,10 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "express": "^4.22.3",
-    "leaflet": "1.9"
+    "leaflet": "1.9",
+    "sherpa-onnx-node": "^2.0.4"
   },
   "devDependencies": {
     "lucide-static": "^1.94.0"

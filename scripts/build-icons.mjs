@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 const names = {
   idea: 'lightbulb', plan: 'calendar-days', bring: 'backpack', map: 'map', settings: 'settings',
-  hike: 'mountain-snow', food: 'utensils', cook: 'chef-hat', rest: 'sofa', travel: 'car',
+  hike: 'mountain-snow', food: 'utensils', cook: 'chef-hat', rest: 'sofa', culture: 'landmark', travel: 'car',
   sun: 'sunrise', day: 'sun', cloud: 'cloud', rain: 'cloud-rain', swap: 'arrow-left-right', coffee: 'coffee', sandwich: 'sandwich', soup: 'soup', moon: 'moon', snow: 'snowflake',
   up: 'thumbs-up', down: 'thumbs-down', star: 'star', more: 'ellipsis', add: 'plus', check: 'check',
   pin: 'map-pin', nav: 'navigation', link: 'link', clock: 'clock', euro: 'euro', dog: 'dog', nodog: 'ban', home: 'house',

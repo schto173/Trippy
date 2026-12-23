@@ -56,7 +56,7 @@ const sortLinks = d => {
 /** "Cook: Raclette" is food, "Eat out" a restaurant; everything typed into the plan gets a card like that behind it. */
 const cardFor = x => ({
   title: String(x.title).replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '') || x.title,
-  kind: x.kind !== 'meal' ? 'activity' : /^(cook|kochen|cuisiner)\b/i.test(x.title) ? 'food' : 'restaurant',
+  kind: x.kind === 'downtime' ? 'home' : x.kind !== 'meal' ? 'activity' : /^(cook|kochen|cuisiner)\b/i.test(x.title) ? 'food' : 'restaurant',
 });
 const isGap = x => /^no (breakfast|lunch)\b/i.test(x.title || '');
 

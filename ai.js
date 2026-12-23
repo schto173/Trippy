@@ -1,3 +1,4 @@
+import { IDEA_KINDS, KIND_HELP } from './public/kinds.js';
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
 import { tryLocate } from './locate.js';
@@ -174,8 +175,8 @@ const hasDogs = ctx => !/\nNo dogs\./.test(`\n${ctx || ''}`);
 
 const ideaSystem = (ctx, people = groupSize(ctx)) => `You help this group plan their trip:
 ${ctx}
-Turn the user's link content or note into ONE fully worked-out idea card, so nobody has to do the research themselves. Reply with JSON only:
-{"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English: what it is and why it's nice",
+Turn the user's link content or note into ONE fully worked-out idea card, so nobody has to do the research themselves. Kinds: ${KIND_HELP}. Reply with JSON only:
+{"kind":"activity|culture|home|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English: what it is and why it's nice",
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
 "place":"the destination exactly as you would type it into Google Maps: name of the business, trailhead car park or sight, then town, e.g. 'Restaurant Adler, Hinterzarten'; no street numbers unless the link or note gave them; never coordinates; null if there is nowhere to go","stay":"exact name of the closest stay from the list, or null",
 "duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
@@ -238,7 +239,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
   const stay = stays.find(s => s.name.toLowerCase() === String(ai.stay || '').toLowerCase()) || nearestStay(coords, stays);
   const pickEnum = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
   return withRecipe({
-    kind: pickEnum(ai.kind, ['activity', 'restaurant', 'food'], 'activity'),
+    kind: pickEnum(ai.kind, IDEA_KINDS, 'activity'),
     title: String(ai.title || page?.title || text || 'New idea').slice(0, 80),
     description: ai.description || page?.description || '',
     details: tidyDetails(ai.details),
@@ -276,7 +277,8 @@ export async function brainstorm({ text, stays = [], ctx = '', people = groupSiz
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost).
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish":"for food: common English name of the dish, else null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
+Kinds: ${KIND_HELP}.
+Reply with JSON only: {"ideas":[{"kind":"activity|culture|home|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish":"for food: common English name of the dish, else null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
     text,
   );
   const out = [];
@@ -285,7 +287,7 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
     const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await tryLocate({ place: i.place }, stays);
     const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
     out.push({
-      kind: ['activity', 'restaurant', 'food'].includes(i.kind) ? i.kind : 'activity',
+      kind: IDEA_KINDS.includes(i.kind) ? i.kind : 'activity',
       title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: placeName(i.place, i.title),
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
@@ -470,17 +472,20 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
   ].join('\n');
   const ai = await glmJson(
     `You are the voice assistant of a trip planner app, used by someone with low vision. Turn the spoken command into actions.
+The command comes from speech recognition: names of places, ideas, food and people are often misheard ("Honek" = Hohneck, "racklet" = raclette). Match them by sound with the names in the context and use the correct spelling. The user may speak any language; always answer in English.
 Actions (JSON objects with "type"):
 - vote {idea_id, value: 1 like | -1 dislike | 0 clear}; star {idea_id} (the user's must-do)
 - claim {bring_id} (user brings it); unclaim {bring_id}; done {bring_id} (packed / bought)
 - add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine}
 - plan {date, slot: breakfast|morning|lunch|afternoon|dinner|evening, idea_id or null, title, kind: activity|meal|downtime} (breakfast, lunch, dinner are meals)
 - move {schedule_id, date?, slot?}; remove {schedule_id}
-- add_idea {title, description, kind: activity|restaurant|food}
+- add_idea {title, description, kind: activity|culture|home|restaurant|food} (${KIND_HELP})
 - read {what: day|next|ideas|bring, date?}; navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, date?}
 Use ids from the context. "I'll bring the wine" = claim if it is on the list, else add_bring with mine true.
+"say" stays empty when there are actions: the app shows them itself. If it is a question about the trip, answer it in "say" in one or two short sentences.
+Never add an idea or bring item that is already there: like, plan or claim the existing one instead. Never end an answer with an offer or a question back.
 If the command is unclear, return no actions and ask a short question in "say".
-Reply with JSON only: {"say":"one short sentence to speak back, saying what you will do","actions":[...]}`,
+Reply with JSON only: {"say":"","actions":[...]}`,
     `${lines}\n\nCommand: ${text}`,
   );
   const raw = Array.isArray(ai.actions) ? ai.actions : [];

@@ -7,7 +7,7 @@ const BASE = () => (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paa
 const VISION = () => process.env.GLM_VISION_MODEL || 'glm-4.6v';
 const UA = 'Trippy/1.0 (private group trip planner; https://github.com/schto173/Trippy)';
 
-const describe = i => [`${i.kind === 'food' ? 'Dish we cook' : i.kind === 'restaurant' ? 'Place to eat' : 'Activity'}: ${i.title}`,
+const describe = i => [`${i.kind === 'food' ? 'Dish we cook' : i.kind === 'restaurant' ? 'Place to eat' : i.kind === 'home' ? 'Cosy evening at home' : 'Activity'}: ${i.title}`,
   i.description, placeOf(i) && `Place: ${placeOf(i)}`].filter(Boolean).join('\n');
 
 const plain = html => String(html || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);

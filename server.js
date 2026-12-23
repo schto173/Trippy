@@ -14,10 +14,11 @@ import * as ai from './ai.js';
 import { tripWeather } from './weather.js';
 import { photoQueue } from './images.js';
 import { startQueue } from './routes.js';
+import { startVoice } from './voice.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false, adminPassword = process.env.ADMIN_PASSWORD || '' } = {}) {
+export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false, adminPassword = process.env.ADMIN_PASSWORD || '', voiceDir = null } = {}) {
   const app = express();
   app.use(express.json({ limit: '200kb' }));
 
@@ -78,6 +79,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   const fillCards = routes ? workOutQueue(db, () => { ping(); }) : () => {};
   const background = () => { findStarts(); findPhotos(); fillCards(); };
   background(); // whatever is still missing
+  const voice = voiceDir ? startVoice(voiceDir, { onReady: () => ping() }) : null;
+  app.locals.stopVoice = () => voice?.stop();
   const repair = () => repairPins(db).then(n => { if (n) { console.log(`map: corrected ${n} pins`); notify(); } })
     .catch(() => setTimeout(repair, 10 * 60_000).unref()); // search down: later, nothing is lost
   if (routes) repair();
@@ -108,7 +111,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.get('/api/state', wrap(async req => {
     const st = db.state();
     const weather = process.env.WEATHER === 'off' ? {} : await tripWeather(st.stays);
-    return { ...st, weather, me: req.me.id, ai: ai.aiEnabled() };
+    return { ...st, weather, me: req.me.id, ai: ai.aiEnabled(), voice: voice?.can() || {} };
   }));
 
   app.put('/api/me', wrap(req => { db.setEmoji(req.me.id, req.body?.emoji); notify(); }));
@@ -278,6 +281,24 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     const ctx = ai.tripContext(s);
     return groundRecipe({ title: idea.title, dish: String(req.body?.dish || idea.title).slice(0, 60), ctx, people: ai.groupSize(ctx) });
   }));
+  // Speaking and listening (voice.js)
+  app.post('/api/ai/warm', wrap(async () => { await voice?.warm(); }));
+  app.post('/api/ai/speak', async (req, res) => {
+    const text = String(req.body?.text || '').trim().slice(0, 400);
+    try {
+      if (!text) throw new Error('Nothing to say');
+      if (!voice) throw new Error('No voice on this server');
+      res.type('audio/mpeg').send(await voice.speak(text, /^[a-z]{2}$/.test(req.body.lang) ? req.body.lang : 'en'));
+    } catch (e) { res.status(503).json({ error: e.message }); }
+  });
+  app.post('/api/ai/hear', express.raw({ type: 'application/octet-stream', limit: '3mb' }), async (req, res) => {
+    const rate = Number(req.query.rate);
+    try {
+      if (!voice) throw new Error('No speech recognition on this server');
+      if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length % 2 || !(rate >= 8000 && rate <= 48000)) throw new Error('No sound');
+      res.json({ text: await voice.hear(req.body, rate) });
+    } catch (e) { res.status(503).json({ error: e.message }); }
+  });
   app.post('/api/ai/command', wrap(async req => {
     const text = String(req.body?.text || '').trim();
     if (!text) throw new Error('Say something first');
@@ -297,5 +318,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(dataDir, { recursive: true });
   const db = openDb(path.join(dataDir, 'trip.db'));
   const port = Number(process.env.PORT || 3000);
-  createApp(db, { photos: process.env.PHOTOS !== 'off', routes: true }).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
+  createApp(db, { photos: process.env.PHOTOS !== 'off', routes: true, voiceDir: process.env.VOICE === 'off' ? null : path.join(dataDir, 'voice') }).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
 }

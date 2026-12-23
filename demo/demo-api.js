@@ -74,7 +74,7 @@
   function ensureCards(st) {
     for (const x of st.schedule) if (!x.auto && !st.ideas.some(i => i.id === x.idea_id) && !/^no (breakfast|lunch)/i.test(x.title)) {
       const id = ++st.seq;
-      st.ideas.push({ id, title: x.title.replace(/^cook\s*:\s*/i, ''), kind: x.kind !== 'meal' ? 'activity' : /^cook/i.test(x.title) ? 'food' : 'restaurant', dogs: 'unknown', weather: 'any', created_by: 1, hidden: 1, archived: 1, worked: 1 });
+      st.ideas.push({ id, title: x.title.replace(/^cook\s*:\s*/i, ''), kind: x.kind === 'downtime' ? 'home' : x.kind !== 'meal' ? 'activity' : /^cook/i.test(x.title) ? 'food' : 'restaurant', dogs: 'unknown', weather: 'any', created_by: 1, hidden: 1, archived: 1, worked: 1 });
       x.idea_id = id;
     }
   }
@@ -178,7 +178,7 @@
   function fakeIdea({ text = '' }) {
     const url = text.match(/https?:\/\/\S+/)?.[0] || null;
     const t = text.toLowerCase();
-    const kind = /restaurant|eat|dinner|lunch|auberge|café|cafe|essen|manger/.test(t) ? 'restaurant' : /cook|recipe|kochen|buy/.test(t) ? 'food' : 'activity';
+    const kind = /restaurant|eat|dinner|lunch|auberge|café|cafe|essen|manger/.test(t) ? 'restaurant' : /cook|recipe|kochen|buy/.test(t) ? 'food' : /museum|castle|church|old town|concert|theat|exhibit|market/.test(t) ? 'culture' : /game|movie|film|puzzle|karaoke/.test(t) ? 'home' : 'activity';
     const g = geo(t) || (url && geo(url));
     const near = g ? (g.lng < 7.5 ? 2 : 1) : null;
     const place = Object.keys(P).find(n => t.includes(n) || (url || '').toLowerCase().includes(n));
@@ -238,7 +238,7 @@
     const taken = new Set(s.schedule.filter(x => x.date === date).map(x => x.slot));
     const used = new Set(s.schedule.map(x => x.idea_id));
     const pool = s.ideas.filter(i => !i.archived && !used.has(i.id) && (!stay || !i.stay_id || i.stay_id === stay.id));
-    const acts = pool.filter(i => i.kind === 'activity'), eats = pool.filter(i => i.kind !== 'activity');
+    const acts = pool.filter(i => i.kind === 'activity'), eats = pool.filter(i => i.kind === 'restaurant' || i.kind === 'food');
     const out = [];
     const add = (slot, o) => { if (!taken.has(slot)) out.push({ date, slot, note: null, idea_id: null, ...o }); };
     add('breakfast', { kind: 'meal', title: 'Breakfast at the house' });
@@ -315,7 +315,7 @@
       if (i) return { say: `I'll plan ${i.title} on ${new Date(date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' })} ${slot}.`, actions: [{ type: 'plan', date, slot, idea_id: i.id, title: i.title, confirm: true }] };
     }
     if (/remove|delete|cancel/.test(t)) { const x = match(st.schedule, 'title'); if (x) return { say: `I'll remove ${x.title} from the plan.`, actions: [{ type: 'remove', schedule_id: x.id, confirm: true }] }; }
-    return { say: "Sorry, I didn't get that. In the preview I only understand simple commands, like the suggestions.", actions: [] };
+    return { say: "Sorry, I didn't get that. The preview only understands simple commands, like “I'll bring the wine”.", actions: [] };
   }
 
   const routes = [

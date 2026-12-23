@@ -5,6 +5,8 @@ import { icon } from './icons.js';
 import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
 import { dayStops, dayRoute, homes, numbers, inOrder, townOf } from './day.js';
 import { dishName, chefkochSearch, siteOf } from './recipes.js';
+import { isFood, planKind } from './kinds.js';
+import { setupSpeech, speak as talk, hush, listen, canListen } from './speech.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -21,10 +23,12 @@ const SLOTS = [
 ];
 const hasDogs = () => !!S?.trip?.dogs;
 const isMeal = slot => SLOTS.find(s => s.id === slot)?.meal || false;
-const TYPES = [['activity', 'Things to do'], ['restaurant', 'Eat out'], ['food', 'Cook together']];
-const KIND = { activity: { icon: 'hike', label: 'Activity' }, restaurant: { icon: 'food', label: 'Eat out' }, food: { icon: 'cook', label: 'Cook / buy' } };
-const ITEM_KINDS = { activity: ['hike', 'Activity'], meal: ['soup', 'Meal'], downtime: ['rest', 'Downtime'], travel: ['travel', 'Travel'] };
-const kindIcon = x => (x.auto || ITEM_KINDS[x.kind]?.[0] || 'hike');
+const TYPES = [['activity', 'Things to do'], ['culture', 'Culture'], ['home', 'At home'], ['restaurant', 'Eat out'], ['food', 'Cook together']];
+const KIND = { activity: { icon: 'hike', label: 'Activity' }, culture: { icon: 'culture', label: 'Culture' }, home: { icon: 'rest', label: 'At home' }, restaurant: { icon: 'food', label: 'Eat out' }, food: { icon: 'cook', label: 'Cook / buy' } };
+const ITEM_KINDS = { activity: ['hike', 'Activity'], meal: ['soup', 'Meal'], downtime: ['rest', 'At home / downtime'], travel: ['travel', 'Travel'] };
+const isCulture = x => x.kind === 'activity' && S.ideas.find(i => i.id === x.idea_id)?.kind === 'culture';
+const kindIcon = x => (x.auto || (isCulture(x) ? 'culture' : ITEM_KINDS[x.kind]?.[0]) || 'hike');
+const badge = k => (isFood(k) || k === 'meal' ? 'food' : k === 'downtime' ? 'home' : k);
 const WX = { sun: ['day', 'Sunny'], cloud: ['cloud', 'Cloudy'], rain: ['rain', 'Rain'], snow: ['snow', 'Snow'] };
 const WX_NEAR = { breakfast: 'morning', lunch: 'afternoon', dinner: 'evening' };
 const wx = (d, slot = 'day') => S?.weather?.[d]?.[slot] || S?.weather?.[d]?.[WX_NEAR[slot]] || null;
@@ -78,56 +82,38 @@ function followDate() {
 }
 
 // ---------- speech ----------
-function speak(text, onend) {
-  if (!('speechSynthesis' in window)) { toast('Read aloud is not available on this phone', true); return onend?.(); }
-  const again = speechSynthesis.speaking && speak.last === text;
-  speechSynthesis.cancel();
-  speak.last = text;
-  if (again && !onend) return; // second tap on the same button stops it
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = navigator.language || 'en';
-  u.rate = 0.95;
-  let done = false;
-  const fin = () => { if (!done) { done = true; onend?.(); } };
-  u.onend = fin; u.onerror = fin;
-  speechSynthesis.speak(u);
-}
-const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+setupSpeech({
+  can: () => S?.voice || {},
+  post: async (path, body, type) => {
+    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': type, 'x-token': store.token || '' }, body, signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`Error ${res.status}`);
+    return res;
+  },
+});
+const speak = text => talk(text).then(ok => { if (!ok) toast('Read aloud is not available on this phone', true); });
 let rec = null;
 let micBlocked = false; // remember a refusal: say it once, then stop trying
 /** Toggle dictation into a textarea. Falls back to the keyboard's own mic. */
-function dictate(textarea, btn, { onDone, once = false } = {}) {
+function dictate(textarea, btn) {
   if (rec) { rec.stop(); return; }
-  if (!Rec) { textarea.focus(); return toast('Tap the mic on your keyboard to talk'); }
+  if (!canListen()) { textarea.focus(); return toast('Tap the mic on your keyboard to talk'); }
   const startText = textarea.value ? textarea.value.trim() + ' ' : '';
-  rec = new Rec();
-  rec.lang = navigator.language || 'en-US';
-  rec.continuous = !once;
-  rec.interimResults = true;
-  rec.onresult = e => {
-    let t = '';
-    for (const r of e.results) t += r[0].transcript;
-    textarea.value = startText + t;
-    textarea.dispatchEvent(new Event('input'));
-  };
-  rec.onerror = e => {
-    if (e.error !== 'not-allowed' && e.error !== 'service-not-allowed') return;
-    if (!micBlocked) toast('Microphone blocked: use the mic on your keyboard', true);
-    micBlocked = true;
-    textarea.focus();
-  };
   const wide = btn.classList.contains('mic-wide');
-  rec.onend = () => {
-    rec = null; btn.classList.remove('live'); btn.setAttribute('aria-label', 'Start talking');
-    if (wide) btn.innerHTML = btn.dataset.idle || `${icon('mic')} Tap and talk`;
-    const said = textarea.value.trim();
-    if (onDone && said && said !== startText.trim()) onDone(said);
-  };
-  try {
-    rec.start(); btn.classList.add('live'); btn.setAttribute('aria-label', 'Stop talking');
-    if (wide) { btn.dataset.idle ||= btn.innerHTML; btn.innerHTML = `${icon('x')} Listening… tap when done`; }
-  }
-  catch { rec = null; textarea.focus(); toast('Tap the mic on your keyboard to talk'); }
+  const label = html => { if (wide) btn.innerHTML = html; };
+  if (wide) btn.dataset.idle ||= btn.innerHTML;
+  btn.classList.add('live'); btn.setAttribute('aria-label', 'Stop talking');
+  label(`${icon('x')} Listening… tap when done`);
+  rec = listen({
+    onText: t => { textarea.value = startText + t; textarea.dispatchEvent(new Event('input', { bubbles: true })); },
+    onLevel: v => btn.style.setProperty('--lv', v),
+    onWait: () => label('<span class="spinner"></span> One moment…'),
+    onEnd: ({ error }) => {
+      rec = null; btn.classList.remove('live'); btn.setAttribute('aria-label', 'Start talking');
+      label(btn.dataset.idle);
+      if (error === 'blocked') { if (!micBlocked) toast('Microphone blocked: use the mic on your keyboard', true); micBlocked = true; textarea.focus(); }
+      else if (error === 'failed') toast("That didn't work, please try again", true);
+    },
+  });
 }
 
 // ---------- api ----------
@@ -234,7 +220,7 @@ const member = id => S?.members.find(m => m.id === id);
 const face = id => member(id)?.emoji || '❔';
 const stay = id => S?.stays.find(s => s.id === id);
 const stayColor = s => `var(--stay-${Math.max(0, S.stays.indexOf(s)) % 3})`;
-const fmtDay = (d, long) => new Date(d + 'T12:00').toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtDay = (d, long) => new Date(d + 'T12:00').toLocaleDateString('en-GB', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
 const todayIso = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 const ago = iso => {
@@ -787,7 +773,7 @@ function needsSheet(ideaId) {
     $('#n-mic', el).onclick = e => dictate(ta, e.currentTarget);
     $('#n-add', el).onclick = async () => {
       const items = ta.value.split(/,|;|\n|\band\b|\bund\b|\bet\b/i).map(x => x.trim()).filter(Boolean)
-        .map(item => ({ item: item[0].toUpperCase() + item.slice(1), idea_id: ideaId, assignee_id: $('#n-mine', el).checked ? S.me : null, category: i.kind === 'activity' ? 'gear' : 'food' }));
+        .map(item => ({ item: item[0].toUpperCase() + item.slice(1), idea_id: ideaId, assignee_id: $('#n-mine', el).checked ? S.me : null, category: isFood(i.kind) ? 'food' : 'gear' }));
       if (!items.length) return toast('Type or say what is needed', true);
       try { await api('POST', '/api/bring', { items }); toast(`Added ${items.length}`); } catch (e) { return toast(e.message, true); }
       reopen();
@@ -815,7 +801,7 @@ function dayNav(d) {
     <div class="daynav ${wx(d) ? `sky-${wx(d)}` : ''}">
       <div class="head">
         <button class="arrow" data-day="${days[idx - 1] || ''}" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous day">${icon('left')}</button>
-        <div class="title" aria-live="polite"><b>${d === today ? 'Today' : easy ? new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : fmtDay(d)}</b>${d === today ? `<span>${fmtDay(d)}</span>` : easy ? `<span>${new Date(d + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}</span>` : ''}</div>
+        <div class="title" aria-live="polite"><b>${d === today ? 'Today' : easy ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) : fmtDay(d)}</b>${d === today ? `<span>${fmtDay(d)}</span>` : easy ? `<span>${new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span>` : ''}</div>
         <button class="arrow" data-day="${days[idx + 1] || ''}" ${idx >= days.length - 1 ? 'disabled' : ''} aria-label="Next day">${icon('right')}</button>
       </div>
       <div class="where">${wxBadge(wx(d))}${st ? `<span class="staydot" style="--c:${stayColor(st)}">${esc(st.name)}${nextStay ? ` → ${esc(nextStay.name)}` : ''}</span>` : ''}</div>
@@ -824,7 +810,7 @@ function dayNav(d) {
           const s = stayForDay(x);
           const c = count(x);
           return `<button data-day="${x}" class="${wx(x) ? `sky-${wx(x)}` : ''} ${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-pressed="${x === d}" aria-label="${fmtDay(x)}, ${wx(x) ? WX[wx(x)][1] + ', ' : ''}${c} planned">
-            <small>${new Date(x + 'T12:00').toLocaleDateString(undefined, { weekday: easy ? 'short' : 'narrow' })}</small>
+            <small>${new Date(x + 'T12:00').toLocaleDateString('en-GB', { weekday: easy ? 'short' : 'narrow' })}</small>
             <span class="n">${Number(x.slice(8))}</span>
             <span class="wxs">${wx(x) ? icon(WX[wx(x)][0]) : ''}${easy && wx(x) ? `<em>${WX[wx(x)][1]}</em>` : ''}</span>
             <span class="dots">${'<i></i>'.repeat(Math.min(c, 4))}</span></button>`;
@@ -998,10 +984,10 @@ function fillSheet(date, slot) {
   const meal = isMeal(slot);
   const wet = ['rain', 'snow'].includes(wx(date, slot));
   if (wet) fits.sort((a, b) => (a.weather === 'dry') - (b.weather === 'dry'));
-  const top = fits.filter(i => (meal ? i.kind !== 'activity' : i.kind === 'activity')).slice(0, 5);
+  const top = fits.filter(i => isFood(i.kind) === meal).slice(0, 5);
   const sl = SLOTS.find(x => x.id === slot);
   const row = i => `<button class="pick" data-pick-idea="${i.id}">
-      <span class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}">${icon(KIND[i.kind]?.icon || 'hike')}</span>
+      <span class="kind-badge ${badge(i.kind)}">${icon(KIND[i.kind]?.icon || 'hike')}</span>
       <span class="grow"><b>${esc(i.title)}</b><small>${KIND[i.kind]?.label || ''} · ${pts(i.score)}${i.duration ? ` · ${esc(i.duration)}` : ''}${hasDogs() && i.dogs === 'no' ? ' · no dogs' : ''}</small></span>${icon('add')}</button>`;
   const quick = meal
     ? [
@@ -1010,7 +996,7 @@ function fillSheet(date, slot) {
         ...(slot === 'lunch' ? [['meal', 'sandwich', 'Snack / picnic', 'Picnic lunch']] : []),
         ...(slot !== 'dinner' ? [['skip', 'x', slot === 'lunch' ? 'Skip (brunch)' : 'Skip (sleep in)', slot === 'lunch' ? 'No lunch (brunch)' : 'No breakfast (sleep in)']] : []),
       ]
-    : [['downtime', 'rest', 'Chill', 'Chill at the house'], hasDogs() ? ['activity', 'dog', 'Dog walk', 'Dog walk around the house'] : ['activity', 'hike', 'Walk around', 'Walk around the area'], ...(slot === 'evening' ? [['downtime', 'moon', 'Games night', 'Board games by the fire']] : [])];
+    : [['downtime', 'rest', 'Chill', 'Chill at the house'], hasDogs() ? ['activity', 'dog', 'Dog walk', 'Dog walk around the house'] : ['activity', 'hike', 'Walk around', 'Walk around the area'], ...(slot === 'evening' ? [['downtime', 'rest', 'Games night', 'Board games by the fire'], ['downtime', 'moon', 'Movie night', 'Movie night']] : [])];
   sheet(`
     <h2>${fmtDay(date)} · ${sl.label} ${meal ? '' : wxBadge(wx(date, slot))}</h2>
     ${top.length ? `<div class="section-title" style="margin-top:0.2rem">${icon('star')} ${meal ? 'Food ideas' : 'Top ideas'} not planned yet</div>${top.map(row).join('')}`
@@ -1022,7 +1008,7 @@ function fillSheet(date, slot) {
     const add = async body => { await act(() => api('POST', '/api/schedule', { date, slot, participants: [], ...body }), 'Planned'); close(); };
     el.querySelectorAll('[data-pick-idea]').forEach(b => b.onclick = () => {
       const i = S.ideas.find(x => x.id === Number(b.dataset.pickIdea));
-      add({ title: i.kind === 'food' && !/^cook/i.test(i.title) ? `Cook: ${i.title}` : i.title, idea_id: i.id, kind: i.kind === 'activity' ? 'activity' : 'meal' });
+      add({ title: i.kind === 'food' && !/^cook/i.test(i.title) ? `Cook: ${i.title}` : i.title, idea_id: i.id, kind: planKind(i.kind) });
     });
     el.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
       const [k, , , title] = quick[Number(b.dataset.quick)];
@@ -1081,7 +1067,7 @@ function planTipsLocal() {
       if (leaving && ['afternoon', 'dinner', 'evening'].includes(sl.id)) continue; // going home
       if (S.schedule.some(x => x.date === d && x.slot === sl.id)) continue;
       const w = wx(d, sl.id), wet = ['rain', 'snow'].includes(w);
-      const best = S.ideas.find(i => !i.archived && !planned.has(i.id) && (!i.stay_id || i.stay_id === st?.id) && (sl.meal ? i.kind !== 'activity' : i.kind === 'activity') && !(wet && i.weather === 'dry'));
+      const best = S.ideas.find(i => !i.archived && !planned.has(i.id) && (!i.stay_id || i.stay_id === st?.id) && isFood(i.kind) === !!sl.meal && !(wet && i.weather === 'dry'));
       tips.push({ id: `free-${d}-${sl.id}-${best?.id || 0}`, text: `${fmtDay(d)}: ${sl.meal ? `no plan for ${sl.label.toLowerCase()} yet` : `${sl.label.toLowerCase()} is still empty${w ? ` (${WX[w][1].toLowerCase()})` : ''}`}.${best ? ` Top idea: ${best.title} (${pts(best.score)}).` : ''}`, fill: { date: d, slot: sl.id, idea: best?.id } });
       return [...tips, ...(S.ai_tips || [])];
     }
@@ -1116,7 +1102,7 @@ function planItem(x) {
   const kindIc = kindIcon(x);
   const st = x.auto === 'checkin' && stay(x.stay_id);
   const where = idea ? goUrl(idea) : st?.lat != null ? navUrl(st.lat, st.lng, st.address) : null;
-  return `<div class="item ${x.kind}" data-open-item="${x.id}" role="button" tabindex="0" aria-label="${esc(x.title)}, open">
+  return `<div class="item ${isCulture(x) ? "culture" : x.kind}" data-open-item="${x.id}" role="button" tabindex="0" aria-label="${esc(x.title)}, open">
     <div class="t">${icon(kindIc)}<span class="grow">${esc(x.title)}</span></div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
@@ -1281,7 +1267,7 @@ function renderToday(view) {
       ${items.map(x => {
         const past = isToday && slotIdx(x.slot) < now;
         return `<div class="bring-row ${past ? 'done' : ''}" data-open-item="${x.id}" role="button" tabindex="0">
-          <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(kindIcon(x))}</span>
+          <span class="kind-badge ${badge(isCulture(x) ? 'culture' : x.kind)}" style="width:2.2rem;height:2.2rem">${icon(kindIcon(x))}</span>
           <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}</div></div>
           ${x === next ? `<span class="tag ok">${current ? 'now' : 'next'}</span>` : ''}
         </div>`;
@@ -1431,8 +1417,8 @@ function sheet(html, onMount) {
     if (sheetBack) { const b = sheetBack; sheetBack = null; pendingRender = true; return ideaSheet(b.id, b.opt); }
     sheetIdea = null;
     root.innerHTML = ''; closeSheet = null; sheetDirty = false;
-    if (rec) rec.stop();
-    window.speechSynthesis?.cancel();
+    if (rec) { rec.cancel(); rec = null; }
+    hush();
     pendingRender = false;
     render();
   };
@@ -1562,7 +1548,7 @@ const fold = (key, ic, label, body, open = false) => `<details class="fold" ${ke
 const ideaFields = draft => `
     <label for="f-title">Title</label><input id="f-title" value="${esc(draft.title)}">
     <div class="grid2">
-      <div><label for="f-kind">Type</label><select id="f-kind">${opts([['activity', 'Activity'], ['restaurant', 'Eat out'], ['food', 'Cook / buy']], draft.kind)}</select></div>
+      <div><label for="f-kind">Type</label><select id="f-kind">${opts([['activity', 'Activity'], ['culture', 'Culture'], ['home', 'At home (games, movies…)'], ['restaurant', 'Eat out'], ['food', 'Cook / buy']], draft.kind)}</select></div>
       <div><label for="f-stay">Stay</label><select id="f-stay">${stayOpts(draft.stay_id)}</select></div>
     </div>
     <label for="f-desc">Description</label><textarea id="f-desc" rows="2">${esc(draft.description)}</textarea>
@@ -1621,7 +1607,7 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
     };
     const addNeed = () => {
       const v = $('#f-need', el).value.split(',').map(x => x.trim()).filter(Boolean);
-      rows.push(...v.map(item => ({ item, category: $('#f-kind', el).value === 'activity' ? 'gear' : 'food' })));
+      rows.push(...v.map(item => ({ item, category: isFood($('#f-kind', el).value) ? 'food' : 'gear' })));
       $('#f-need', el).value = ''; drawNeeds();
     };
     $('#f-need-add', el).onclick = addNeed;
@@ -1745,7 +1731,7 @@ function scheduleForm(x, toWhere = false) {
     if (ideaSel) ideaSel.onchange = () => {
       const i = S.ideas.find(y => y.id === Number(ideaSel.value));
       $('#s-where-wrap', el).hidden = !!i; // an idea brings its own place
-      if (i) { $('#s-title', el).value = i.title; kindSel.value = i.kind === 'activity' ? 'activity' : 'meal'; syncKind(); }
+      if (i) { $('#s-title', el).value = i.title; kindSel.value = planKind(i.kind); syncKind(); }
     };
     $('#s-save', el).onclick = async () => {
       const body = {
@@ -1995,7 +1981,7 @@ function settingsSheet() {
     <h2>Settings</h2>
     <div class="me"><span>${m?.emoji}</span><b>${esc(m?.name)}</b>${m?.admin ? '<span class="tag">admin</span>' : ''}</div>
     <button class="switch ${isEasy() ? 'on' : ''}" id="t-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view on this phone<small>Large text, strong contrast, read aloud</small></span></button>
-    <button class="switch ${ls.get('voice') === '1' ? 'on' : ''}" id="t-voice" aria-pressed="${ls.get('voice') === '1'}"><span class="knob"></span><span>Voice assistant button<small>Reads the screen and does what you say. Always on in easy view.</small></span></button>
+    <button class="switch ${ls.get('voice') === '1' ? 'on' : ''}" id="t-voice" aria-pressed="${ls.get('voice') === '1'}"><span class="knob"></span><span>Ask button<small>Say what you want to change, check it, accept it. Always on in easy view.</small></span></button>
     <div style="height:0.9rem"></div>
     ${fold('set-trip', 'edit', 'Trip details', `
       <label for="t-name">Trip name</label><input id="t-name" value="${esc(S.trip_name)}">
@@ -2145,7 +2131,7 @@ function screenSummary() {
     if (!x) return `${fmtDay(ui.day, true)}. Nothing planned. Enjoy!`;
     const w = wx(x.date, x.slot);
     const i = x.idea_id && S.ideas.find(y => y.id === x.idea_id);
-    return `${slotIdx(x.slot) === nowSlot() && x.date === todayIso() ? 'Now' : 'Next'}: ${x.title}, ${x.slot}.${w ? ` Weather: ${WX[w][1]}.` : ''}${i?.lat != null || i?.place ? ' Say "navigate" to get directions.' : ''}`;
+    return `${slotIdx(x.slot) === nowSlot() && x.date === todayIso() ? 'Now' : 'Next'}: ${x.title}, ${x.slot}.${w ? ` Weather: ${WX[w][1]}.` : ''}${i?.lat != null || i?.place ? '' : ''}`;
   }
   if (tab === 'plan' || tab === 'map') return daySpeech(ui.day);
   if (tab === 'ideas') {
@@ -2161,15 +2147,6 @@ function screenSummary() {
   }
   return '';
 }
-const SUGGEST = {
-  today: ["What's next?", 'Navigate there', 'Read the whole day', 'Move this to tomorrow'],
-  plan: ['Read the day', 'Plan the top idea in the afternoon', 'Move sledging to tomorrow', 'What is still free?'],
-  ideas: ['Read the top ideas', 'I like the lake walk', 'New idea: fondue evening', 'Which ideas did I not vote on?'],
-  bring: ['What do I have to bring?', "I'll bring the wine", 'I packed the sledges', 'Add snow chains, I bring them'],
-  map: ['Read the day', 'Navigate to the Airbnb'],
-};
-const isYes = t => /^(yes|yeah|yep|ok|okay|sure|do it|ja|jo|oui|si|gerne|klar)\b/i.test(t.trim());
-
 /** Run one action through the normal API. Returns a spoken result or a navigation target. */
 async function runAction(a) {
   const idea = id => S.ideas.find(i => i.id === id);
@@ -2191,7 +2168,7 @@ async function runAction(a) {
     case 'add_bring': await api('POST', `/api/bring`, { item: a.item, assignee_id: a.mine ? S.me : null }); return;
     case 'plan': {
       const i = a.idea_id && idea(a.idea_id);
-      await api('POST', '/api/schedule', { date: a.date, slot: a.slot, idea_id: a.idea_id || null, title: a.title || i?.title || 'Plan', kind: a.kind || (i && i.kind !== 'activity' ? 'meal' : 'activity'), participants: [] });
+      await api('POST', '/api/schedule', { date: a.date, slot: a.slot, idea_id: a.idea_id || null, title: a.title || i?.title || 'Plan', kind: i ? planKind(i.kind) : a.kind || 'activity', participants: [] });
       ui.day = a.date; return;
     }
     case 'move': { const b = {}; if (a.date) b.date = a.date; if (a.slot) b.slot = a.slot; await api('PATCH', `/api/schedule/${a.schedule_id}`, b); if (a.date) ui.day = a.date; return; }
@@ -2226,54 +2203,101 @@ function localCommand(t) {
   return null;
 }
 
+/** One understood change in plain words, made from what will really happen. -> [icon, what, details] */
+function describe(a) {
+  const t = (list, id, key = 'title') => S[list].find(x => x.id === id)?.[key] || '';
+  const when = x => [x.date && fmtDay(x.date, true), x.slot && SLOTS.find(s => s.id === x.slot)?.label].filter(Boolean).join(', ');
+  switch (a.type) {
+    case 'vote': return a.value > 0 ? ['up', t('ideas', a.idea_id), 'You like it'] : a.value < 0 ? ['down', t('ideas', a.idea_id), "You don't like it"] : ['x', t('ideas', a.idea_id), 'Take back your vote'];
+    case 'star': return ['star', t('ideas', a.idea_id), 'Your must-do'];
+    case 'claim': return ['bring', t('bring', a.bring_id, 'item'), 'You bring it'];
+    case 'unclaim': return ['x', t('bring', a.bring_id, 'item'), "You don't bring it any more"];
+    case 'done': return ['check', t('bring', a.bring_id, 'item'), 'Tick it off'];
+    case 'add_need': return ['add', a.item, `For ${t('ideas', a.idea_id)}${a.mine ? ', you bring it' : ''}`];
+    case 'add_bring': return ['add', a.item, `On the bring list${a.mine ? ', you bring it' : ''}`];
+    case 'plan': return ['plan', a.title || t('ideas', a.idea_id), when(a)];
+    case 'move': { const x = S.schedule.find(y => y.id === a.schedule_id) || {}; return ['right', x.title, `Move to ${when({ date: a.date || x.date, slot: a.slot || x.slot })}`]; }
+    case 'remove': { const x = S.schedule.find(y => y.id === a.schedule_id) || {}; return ['trash', x.title, `Take it off ${when(x)}`]; }
+    case 'add_idea': return [KIND[a.kind]?.icon || 'idea', a.title, `New idea · ${KIND[a.kind]?.label || 'Activity'}`];
+  }
+  return ['check', a.type, ''];
+}
+
+/** Talk, see what was understood, accept. Nothing is read out or explained before that. */
 function assistant() {
-  if (rec) rec.stop();
-  sheet(`
-    <h2>${icon('mic')} Voice assistant</h2>
-    <p class="say" id="v-say" aria-live="polite">${esc(screenSummary())}</p>
-    <button class="btn block mic-wide" id="v-mic" style="background:var(--brand);color:#fff;border:0">${icon('mic')} Tap and speak</button>
-    <label for="v-text" class="sr">Command</label>
-    <div class="row" style="margin-top:0.6rem"><input id="v-text" placeholder="…or type a command"><button class="btn" id="v-go" aria-label="Do it">${icon('right')}</button></div>
-    <div id="v-out"></div>
-    <div class="section-title">Try saying</div>
-    <div class="suggest">${(SUGGEST[ui.tab] || SUGGEST.plan).map(t => `<button class="chip" data-say="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-    <button class="btn ghost block" data-close style="margin-top:0.8rem">Close</button>
-  `, (el, close) => {
-    const out = $('#v-out', el), sayEl = $('#v-say', el), input = $('#v-text', el), mic = $('#v-mic', el);
-    const tell = (text, then) => { sayEl.textContent = text; speak(text, then); };
-    const listen = onDone => dictate(input, mic, { once: true, onDone });
-    const handle = async text => {
-      input.value = text;
-      out.innerHTML = `<p class="muted"><span class="spinner"></span> ${esc(text)}</p>`;
-      let r = localCommand(text);
-      try { if (!r) r = S.ai ? await api('POST', '/api/ai/command', { text, tab: ui.tab, day: ui.day, today: todayIso() }) : { say: 'Sorry, the assistant needs AI on the server for that.', actions: [] }; }
-      catch (e) { out.innerHTML = ''; return tell(`Sorry, that didn't work: ${e.message}`); }
-      const now = r.actions.filter(a => !a.confirm), later = r.actions.filter(a => a.confirm);
-      const said = [];
-      let nav = null;
-      for (const a of now) { try { const x = await runAction(a); if (x?.say) said.push(x.say); if (x?.nav) nav = x.nav; } catch (e) { said.push(e.message); } }
-      if (now.length) await refresh({ force: true });
-      out.innerHTML = nav ? `<a class="btn ember navbtn" href="${esc(nav.url || navUrl(nav.lat, nav.lng, nav.q))}" target="_blank" rel="noopener">${icon('nav')} Start navigation to ${esc(nav.name)}</a>` : '';
-      const head = [r.say, ...said].filter(Boolean).join(' ') || (r.actions.length ? 'Done.' : "Sorry, I didn't get that. Try one of the suggestions.");
-      if (!later.length) return tell(head + (nav ? ' Tap the big button to start navigation.' : ''));
-      out.innerHTML += `<div class="confirm"><b>${esc(r.say || 'Change the plan?')}</b>
-        <div class="row" style="margin-top:0.6rem"><button class="btn ember grow" id="v-yes">${icon('check')} Yes, do it</button><button class="btn ghost grow" id="v-no">${icon('x')} No</button></div></div>`;
-      const yes = async () => {
-        for (const a of later) { try { await runAction(a); } catch (e) { return tell(e.message); } }
-        await refresh({ force: true });
-        $('.confirm', el)?.remove();
-        tell('Done.');
-      };
-      $('#v-yes', el).onclick = yes;
-      $('#v-no', el).onclick = () => { $('.confirm', el)?.remove(); tell('Okay, nothing changed.'); };
-      tell(`${r.say || 'Change the plan?'} ${Rec && !micBlocked ? 'Say yes or no.' : 'Tap yes or no.'}`, () => { if (!Rec || micBlocked) return; input.value = ''; listen(t => (isYes(t) ? yes() : ($('.confirm', el)?.remove(), tell('Okay, nothing changed.')))); });
+  if (rec) { rec.cancel(); rec = null; }
+  sheet(`<h2 class="sr">Ask</h2><div class="askv">
+    <button class="askmic" id="v-mic" aria-label="Talk">${icon('mic')}</button>
+    <p class="askstate" id="v-state" aria-live="polite"></p>
+    <form id="v-form" class="row" hidden><textarea id="v-text" rows="1" aria-label="What was heard" enterkeyhint="go"></textarea><button class="btn ember" id="v-go" aria-label="Send" hidden>${icon('right')}</button></form>
+    <div id="v-out" aria-live="polite"></div>
+  </div>`, (el, close) => {
+    const out = $('#v-out', el), state = $('#v-state', el), form = $('#v-form', el), input = $('#v-text', el), mic = $('#v-mic', el), go = $('#v-go', el);
+    let turn = 0, sent = '';
+    const show = (text, { typing = false } = {}) => {
+      form.hidden = false; input.value = text; input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 4}px`;
+      go.hidden = !typing; if (typing) input.focus();
     };
-    mic.onclick = () => { speechSynthesis?.cancel(); input.value = ''; listen(handle); };
-    $('#v-go', el).onclick = () => input.value.trim() && handle(input.value.trim());
-    input.onkeydown = e => { if (e.key === 'Enter' && input.value.trim()) handle(input.value.trim()); };
-    el.querySelectorAll('[data-say]').forEach(b => b.onclick = () => handle(b.dataset.say));
-    // read the screen, then start listening by itself
-    tell(`${screenSummary()} What would you like to do?`, () => { if (Rec && !micBlocked && $('#v-mic')) listen(handle); });
+    const type = why => { state.textContent = why; show(input.value, { typing: true }); };
+    const start = () => {
+      if (rec) return rec.stop();
+      turn++; out.innerHTML = ''; form.hidden = true; input.value = '';
+      if (!canListen() || micBlocked) return type('Type what you want to change');
+      mic.classList.add('live'); mic.setAttribute('aria-label', 'Done talking'); state.textContent = 'Listening…';
+      rec = listen({
+        once: true,
+        onText: t => show(t),
+        onLevel: v => mic.style.setProperty('--lv', v),
+        onWait: () => { mic.classList.remove('live'); state.innerHTML = '<span class="spinner"></span>'; },
+        onEnd: ({ text, error }) => {
+          rec = null; mic.classList.remove('live'); mic.setAttribute('aria-label', 'Talk again');
+          if (!el.isConnected) return;
+          if (text) return handle(text);
+          if (error === 'blocked') { micBlocked = true; return type('Microphone is blocked. Type it instead'); }
+          if (error === 'none') state.textContent = "I didn't hear anything. Tap to try again";
+          else type("The microphone didn't work. Tap it again, or type");
+        },
+      });
+    };
+    const handle = async text => {
+      const mine = ++turn;
+      sent = text; show(text); out.innerHTML = '';
+      state.innerHTML = '<span class="spinner"></span>';
+      let r = localCommand(text);
+      try { if (!r) r = S.ai ? await api('POST', '/api/ai/command', { text, tab: ui.tab, day: ui.day, today: todayIso() }) : { say: 'This needs AI on the server.', actions: [] }; }
+      catch (e) { r = { say: e.message, actions: [] }; }
+      if (mine !== turn || !el.isConnected) return; // talking again, or closed
+      const direct = r.actions.filter(a => ['read', 'navigate', 'show'].includes(a.type)), changes = r.actions.filter(a => !direct.includes(a));
+      const said = r.say && !changes.length ? [r.say] : [];
+      let nav = null;
+      for (const a of direct) { const x = await runAction(a); if (x?.say) said.push(x.say); if (x?.nav) nav = x.nav; }
+      if (!changes.length && !nav && !said.length && direct.length) return close(); // "show me Friday": just go there
+      state.textContent = '';
+      if (!changes.length && !nav && !said.length) said.push("Sorry, I didn't get that. Tap to try again.");
+      const rows = changes.map(describe);
+      out.innerHTML = `${said.length ? `<p class="say">${esc(said.join(' '))}</p>` : ''}
+        ${nav ? `<a class="btn ember navbtn" href="${esc(nav.url || navUrl(nav.lat, nav.lng, nav.q))}" target="_blank" rel="noopener">${icon('nav')} Go to ${esc(nav.name)}</a>` : ''}
+        ${rows.length ? `<ul class="changes">${rows.map(([ic, a, b]) => `<li>${icon(ic)}<span><b>${esc(a)}</b><small>${esc(b)}</small></span></li>`).join('')}</ul>
+        <button class="btn ember block accept" id="v-yes">${icon('check')} Accept</button>` : ''}`;
+      const yes = $('#v-yes', out);
+      if (yes) yes.onclick = async () => {
+        if (yes.disabled) return; yes.disabled = true;
+        const failed = [];
+        for (const a of changes) { try { await runAction(a); } catch (e) { failed.push(e.message); } }
+        close(); // also stops talking
+        await refresh({ force: true });
+        if (failed.length) toast(failed[0], true); else { navigator.vibrate?.(12); toast('Done'); }
+        if (isEasy()) speak(failed.length ? failed[0] : 'Done.');
+      };
+      // read an answer; in easy view also what will change
+      if (said.length) speak(said.join(' ')); else if (isEasy() && rows.length) speak(`${rows.map(([, a, b]) => `${a}: ${b}`).join('. ')}. Accept?`);
+    };
+    mic.onclick = start;
+    input.oninput = () => { go.hidden = !input.value.trim() || input.value.trim() === sent; };
+    input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); } };
+    input.onfocus = () => { if (rec) { rec.cancel(); rec = null; mic.classList.remove('live'); state.textContent = ''; } };
+    form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); };
+    start();
   });
 }
 
@@ -2323,7 +2347,7 @@ document.addEventListener('click', async e => {
     const days = tripDays();
     if (!days.length) return toast('Set stay dates in settings first', true);
     const firstDay = (i.stay_id && days.find(x => stayForDay(x)?.id === i.stay_id)) || ui.day || days[0];
-    return scheduleForm({ date: firstDay, slot: i.kind === 'activity' ? 'afternoon' : 'dinner', kind: i.kind === 'activity' ? 'activity' : 'meal', title: i.title, idea_id: i.id, participants: [] });
+    return scheduleForm({ date: firstDay, slot: isFood(i.kind) ? 'dinner' : i.kind === 'home' ? 'evening' : 'afternoon', kind: planKind(i.kind), title: i.title, idea_id: i.id, participants: [] });
   }
   if (d.photo) {
     const i = S.ideas.find(x => x.id === Number(d.photo));
@@ -2404,7 +2428,7 @@ document.addEventListener('click', async e => {
       ui.day = f.date;
       const i = f.idea && S.ideas.find(x => x.id === f.idea);
       if (!i) return fillSheet(f.date, f.slot);
-      return act(() => api('POST', '/api/schedule', { date: f.date, slot: f.slot, title: i.kind === 'food' && !/^cook/i.test(i.title) ? `Cook: ${i.title}` : i.title, idea_id: i.id, kind: i.kind === 'activity' ? 'activity' : 'meal', participants: [] }), `Planned for ${fmtDay(f.date)}`);
+      return act(() => api('POST', '/api/schedule', { date: f.date, slot: f.slot, title: i.kind === 'food' && !/^cook/i.test(i.title) ? `Cook: ${i.title}` : i.title, idea_id: i.id, kind: planKind(i.kind), participants: [] }), `Planned for ${fmtDay(f.date)}`);
     }
     case 'maybe': ui.maybeOpen = !ui.maybeOpen; return render();
     case 'others': ui.othersOpen = !ui.othersOpen; return render();

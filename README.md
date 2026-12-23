@@ -31,7 +31,9 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 
 **On the trip**: **Now / Next** by time of day, with a big **Navigate** button (Google Maps turn-by-turn) and **Navigate back** to where you stay.
 
-**Easy view** (👁, per phone): large text, black on white, labelled buttons, read aloud, and an **Ask** voice assistant. It reads the screen, then does what you say ("I'll bring the wine", "move sledging to Tuesday afternoon"). Changes to the plan are confirmed first.
+**Easy view** (👁, per phone): large text, black on white, labelled buttons, read aloud, and an **Ask** button (elsewhere: Settings). Tap it and talk ("move sledging to Tuesday afternoon and I'll bring the wine"): you see what was heard and what will change, and tap **Accept**. Questions about the trip get a short spoken answer.
+
+**Voice.** The server speaks and listens by itself, without any account: [Supertonic 3](https://github.com/supertone-inc/supertonic) for the voice, [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) for recognition (25 European languages, detected by itself), both through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The first start downloads the models (620 MB) into `data/voice`. They take about 1.3 GB of memory while in use and are unloaded after 10 quiet minutes. `VOICE=off` in `.env` turns this off; then, and offline, the phone's own voice and recognition are used.
 
 **Live**: every change reaches everyone's phone within a second (Server-Sent Events). If two people claim the same item, only the first gets it.
 

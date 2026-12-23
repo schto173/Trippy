@@ -1,3 +1,4 @@
+import { IDEA_KINDS, KIND_HELP } from './public/kinds.js';
 import { glmJson, tidyDetails, cleanNeeds, tripContext, groupSize, aiEnabled } from './ai.js';
 import { tryLocate } from './locate.js';
 import { groundRecipe } from './recipes.js';
@@ -9,14 +10,14 @@ export async function workOut({ idea, item, stay, ctx, stays = [], people = 4 })
 ${ctx}
 They typed an entry straight into their day plan. Work it out so it is useful on the day. Reply with JSON only:
 {"generic": true if there is nothing helpful to add (e.g. "Chill", "Pack bags", "Breakfast at the house"), else false,
-"kind":"activity|restaurant|food (food only if the entry says that they cook or make it)",
+"kind":"activity|culture|home|restaurant|food (${KIND_HELP}; food only if the entry says that they cook or make it)",
 "description":"one helpful sentence, or null",
 "details":"3-5 short practical lines separated by \\n (what to expect, best time, tickets, getting there; nothing obvious like clothes, water, phones or leashes); null if generic or food",
 "place":"only if the entry names or clearly means ONE specific place: its name as typed into Google Maps, with town. Otherwise null: never guess a business",
 "dish":"for food: common English name of the dish, or null if no particular dish",
 "duration":"or null","cost":"or null"}`,
   `Entry: ${item.title}${item.note ? `\nNote: ${item.note}` : ''}\nWhen: ${item.date}, ${item.slot}${item.kind ? ` (${item.kind})` : ''}\nStaying at: ${stay ? `${stay.name}${stay.address ? `, ${stay.address}` : ''}` : 'unknown'}`);
-  const out = { kind: ['activity', 'restaurant', 'food'].includes(ai.kind) ? ai.kind : idea.kind };
+  const out = { kind: IDEA_KINDS.includes(ai.kind) ? ai.kind : idea.kind };
   if (!ai.generic) {
     for (const k of ['description', 'duration', 'cost']) if (ai[k]) out[k] = String(ai[k]).slice(0, 300);
     if (ai.details) out.details = tidyDetails(ai.details);
