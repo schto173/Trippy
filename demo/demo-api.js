@@ -380,13 +380,6 @@
     }],
     ['PUT', /^\/api\/me$/, (b) => { Object.assign(find(st.members, 1), { emoji: b.emoji, picked: 1 }); }],
     ['GET', /^\/api\/links$/, () => st.members.map(({ id, name, emoji }) => ({ id, name, emoji, token: `demo-${id}` }))],
-    ['PUT', /^\/api\/group$/, (b) => {
-      const mates = (b.member_ids || []).map(Number).filter(x => x !== 1);
-      const old = st.members[0].team, team = Math.max(0, ...st.members.map(m => m.team || 0)) + 1;
-      for (const m of st.members) if (old != null && m.team === old) m.team = null;
-      if (mates.length) for (const m of st.members) if (m.id === 1 || mates.includes(m.id)) m.team = team;
-      for (const m of st.members) if (m.team != null && st.members.filter(o => o.team === m.team).length < 2) m.team = null;
-    }],
     ['POST', /^\/api\/packed$/, (b) => {
       const item = String(b.item).trim().toLowerCase(), member_id = Number(b.member_id) || 1;
       st.packed = (st.packed || []).filter(p => p.item !== item || p.member_id !== member_id);

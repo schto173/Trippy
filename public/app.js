@@ -1010,7 +1010,7 @@ function renderBring(view) {
     </div>
     <p class="muted" style="margin:0 0.2rem 0.4rem">What an activity needs is added on its idea card. Everything shows up here.</p>
 
-    <button class="btn ghost block" data-act="group">${icon('users')} ${paired() ? `You pack with ${esc(group.slice(1).map(id => `${member(id)?.emoji} ${member(id)?.name}`).join(', '))}` : 'Who do you pack with?'}</button>
+    ${paired() ? `<p class="muted packwith">${icon('users')} You pack with ${esc(group.slice(1).map(id => `${member(id)?.emoji} ${member(id)?.name}`).join(', '))}</p>` : ''}
 
     ${own.length ? `<div class="section-title">${icon('users')} My own things <span class="count">${ownDone} of ${own.length} done</span></div>
       <div class="card" style="padding:0.25rem 0.9rem">${own.map(ownRow).join('')}</div>` : ''}
@@ -1036,25 +1036,6 @@ function renderBring(view) {
           ${own.length ? `<p class="muted">Own things: ${ids.map(id => `${member(id)?.emoji} ${own.filter(r => r.packedBy.includes(id)).length}/${own.length}`).join(' · ')}</p>` : ''}
           ${l.length ? l.map(b => bringRow(b, 'other')).join('') : '<p class="muted">Nothing taken yet.</p>'}</div>`;
     }).join('') : ''}`;
-}
-
-function groupSheet() {
-  const mates = new Set(myGroup().slice(1));
-  const others = S.members.filter(m => m.id !== S.me);
-  sheet(`
-    <h2>Who do you pack with?</h2>
-    <p class="muted">Your family or whoever shares your bags. What one of you brings, you all see as “we bring”. Voting stays separate.</p>
-    ${others.map(m => `<label class="pick"><input type="checkbox" value="${m.id}" ${mates.has(m.id) ? 'checked' : ''}> <span>${m.emoji} ${esc(m.name)}</span></label>`).join('') || '<p>Nobody else has joined yet. Send them the link and the trip code.</p>'}
-    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="g-save">Save</button></div>
-  `, (el, close) => {
-    const boxes = [...el.querySelectorAll('input[type=checkbox]')];
-    // ticking someone brings their group along
-    boxes.forEach(x => x.onchange = () => { if (x.checked) for (const id of groupIds(S.members, Number(x.value))) { const y = boxes.find(z => Number(z.value) === id); if (y) y.checked = true; } });
-    $('#g-save', el).onclick = async () => {
-      await act(() => api('PUT', '/api/group', { member_ids: boxes.filter(x => x.checked).map(x => Number(x.value)) }), 'Saved');
-      close();
-    };
-  });
 }
 
 // ----- Today (trip mode) -----
@@ -2010,7 +1991,6 @@ document.addEventListener('click', async e => {
         reviewIdeas(r.ideas);
       });
     }
-    case 'group': return groupSheet();
     case 'bring-add': return bringAddSheet();
     case 'bring-from-plan':
       return busy(t, 'Checking the plan…', async () => {

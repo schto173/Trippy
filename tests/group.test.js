@@ -60,7 +60,7 @@ test('switching an item to "each" drops who claimed it', () => {
 });
 
 test('api: ticking is only for yourself and your group', async () => {
-  const app = createApp(openDb(), { tripCode: 'c' });
+  const app = createApp(openDb(), { tripCode: 'c', adminPassword: 'boss' });
   const srv = app.listen(0);
   const url = `http://localhost:${srv.address().port}`;
   const call = async (method, path, token, body) => {
@@ -69,7 +69,8 @@ test('api: ticking is only for yourself and your group', async () => {
   };
   const join = async name => (await call('POST', '/api/join', '', { code: 'c', name })).data;
   const [a, b, c] = [await join('Ann'), await join('Ben'), await join('Cleo')];
-  assert.equal((await call('PUT', '/api/group', a.token, { member_ids: [b.member.id] })).status, 200);
+  assert.equal((await call('PUT', '/api/group', a.token, { member_ids: [b.member.id] })).status, 404);
+  assert.equal((await call('POST', '/api/admin/group', a.token, { admin_password: 'boss', member_ids: [a.member.id, b.member.id] })).status, 200);
   const tick = id => call('POST', '/api/packed', a.token, { item: 'Hiking boots', member_id: id, packed: true });
   assert.equal((await tick(b.member.id)).status, 200);
   assert.equal((await tick(c.member.id)).status, 403);

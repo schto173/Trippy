@@ -210,6 +210,7 @@ html.easy .item .t { font-size: 1.15rem; }
 .mate.on { border-style: solid; border-color: var(--forest); }
 .pick { display: flex; gap: 0.7rem; align-items: center; min-height: var(--tap); font-size: 1.05rem; font-weight: 600; color: var(--ink); }
 .pick input { width: 1.5rem; min-height: 1.5rem; flex: none; }
+.packwith { display: flex; gap: 0.4rem; align-items: center; margin: 0.4rem 0.2rem; font-weight: 650; }
 .need-row { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.35rem; }
 .need-row input { min-width: 0; }
 .need-row input.grow { flex: 1; width: auto; }

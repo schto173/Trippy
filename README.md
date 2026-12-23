@@ -39,7 +39,7 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 Optional: **⋯ → Find a photo** on an idea. It comes from the linked page or Wikimedia Commons, picked by GLM's vision model, and shows as a small thumbnail. Remove it in the same menu, or paste your own under **Edit → Photo link**. `PHOTOS=off` disables the search.
 
 ### Groups and packing
-**Bring → Who do you pack with?** puts people (a family, a couple) in one group: what one of them says they bring shows for all as "we bring". Voting stays per person. Items are either **one for all** or **each person** (on everyone's own list once, however many activities need it).
+The admin puts people (a family, a couple) into one group under **⚙ → People and groups**; members just see who they pack with, and what one of them says they bring shows for all as "we bring". Voting stays per person. Items are either **one for all** or **each person** (on everyone's own list once, however many activities need it).
 
 ### Re-join links
 **⚙ → Re-join links**: every member can send their own or anyone else's link. An admin's link is only shown to admins. Opening it signs that phone in as that person, without the trip code, so send it only to them.

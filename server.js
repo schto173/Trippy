@@ -186,8 +186,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.patch('/api/bring/:id', wrap(req => { db.updateBring(id(req), req.body); }));
   app.delete('/api/bring/:id', wrap(req => { db.deleteBring(id(req)); }));
 
-  // groups and personal packing ticks
-  app.put('/api/group', wrap(req => { db.setGroup(req.me.id, Array.isArray(req.body.member_ids) ? req.body.member_ids : []); }));
+  // personal packing ticks (groups are the admin's job)
   app.post('/api/packed', wrap(req => {
     const who = Number(req.body.member_id) || req.me.id;
     if (!groupIds(db.state().members, req.me.id).includes(who)) throw Object.assign(new Error('Only for yourself or your group'), { status: 403 });
