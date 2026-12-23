@@ -1,10 +1,17 @@
-// App shell cache: stale-while-revalidate for static files, never caches /api.
-const CACHE = 'trip-v35';
+// Keeps one complete version of the app on the phone; never caches /api.
+// The server fills in the version from the contents of the files, so every change is a new version by itself.
+const CACHE = 'trip-__VERSION__';
 const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/day.js', '/group.js', '/rejoin.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png',
   '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // Straight from the server: a CDN (Cloudflare) may tell phones to keep files for hours, and a new version
+  // must never be put together from old files. The ?v= also gets past the CDN's own copy.
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(async p => {
+    const res = await fetch(`${p}?v=${CACHE}`, { cache: 'reload' });
+    if (!res.ok) throw new Error(`${p}: ${res.status}`);
+    await c.put(p, res);
+  }))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -15,8 +22,11 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   const key = e.request.mode === 'navigate' ? '/' : e.request;
   e.respondWith(caches.open(CACHE).then(async cache => {
+    // a stored file is never swapped on its own: old and new files must not mix. Updates come as a whole new version.
     const cached = await cache.match(key);
-    const fresh = fetch(e.request).then(res => { if (res.ok) cache.put(key, res.clone()); return res; }).catch(() => cached);
-    return cached || fresh;
+    if (cached) return cached;
+    const res = await fetch(e.request);
+    if (res.ok) cache.put(key, res.clone());
+    return res;
   }));
 });

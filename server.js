@@ -23,7 +23,21 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
 
   // Static PWA + vendored Leaflet
   app.use('/vendor/leaflet', express.static(path.join(here, 'node_modules/leaflet/dist'), { maxAge: '30d' }));
-  app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => { if (p.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache'); } }));
+  // sw.js carries a fingerprint of everything in public/ as its version
+  const pub = path.join(here, 'public');
+  const print = crypto.createHash('sha256');
+  for (const f of fs.readdirSync(pub, { recursive: true }).map(String).sort()) {
+    const p = path.join(pub, f);
+    if (fs.statSync(p).isFile()) print.update(f).update(fs.readFileSync(p));
+  }
+  const sw = fs.readFileSync(path.join(pub, 'sw.js'), 'utf8').replace('__VERSION__', print.digest('hex').slice(0, 10));
+  app.get('/sw.js', (req, res) => res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store' }).send(sw));
+  // no-store for the app's own files: anything weaker gets stretched to hours by Cloudflare. The service worker does the caching.
+  app.use(express.static(path.join(here, 'public'), {
+    setHeaders: (res, p) => {
+      if (/\.(js|css|html|webmanifest)$/.test(p)) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('CDN-Cache-Control', 'no-store'); }
+    },
+  }));
 
   const wrap = fn => async (req, res) => {
     try { res.json((await fn(req, res)) ?? { ok: true }); }
