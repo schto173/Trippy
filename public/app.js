@@ -635,7 +635,7 @@ function needsSheet(ideaId) {
     <h2>${esc(i.title)}: ${i.kind === 'food' ? 'ingredients' : 'what we need'}</h2>
     <div class="card" style="padding:0.25rem 0.9rem">
       ${needs.length ? needs.map(b => `<div class="bring-row">
-        <div class="grow"><div class="t">${esc(b.item)}${b.qty ? ` <span class="muted">· ${esc(b.qty)}</span>` : ''}</div>
+        <div class="grow"><div class="need-row"><input class="grow" data-edit="${b.id}" data-f="item" value="${esc(b.item)}" aria-label="Item"><input class="qty" data-edit="${b.id}" data-f="qty" value="${esc(b.qty)}" placeholder="how much" aria-label="How much ${esc(b.item)}"></div>
           <div class="muted">${b.assignee_id ? `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name)} brings it` : 'Nobody yet'}</div></div>
         ${b.assignee_id == null ? `<button class="btn small ember" data-s-claim="${b.id}">${icon('hand')} I'll bring it</button>` : b.assignee_id === S.me ? `<button class="btn small ghost" data-s-unclaim="${b.id}">Give back</button>` : ''}
         <button class="btn small ghost" data-s-del="${b.id}" aria-label="Remove ${esc(b.item)}">${icon('trash')}</button>
@@ -654,6 +654,11 @@ function needsSheet(ideaId) {
     const reopen = async () => { await refresh(); needsSheet(ideaId); };
     el.querySelectorAll('[data-s-claim]').forEach(b => b.onclick = async () => { await api('POST', `/api/bring/${b.dataset.sClaim}/claim`).catch(e => toast(e.message, true)); reopen(); });
     el.querySelectorAll('[data-s-unclaim]').forEach(b => b.onclick = async () => { await api('PATCH', `/api/bring/${b.dataset.sUnclaim}`, { assignee_id: null, done: false }).catch(e => toast(e.message, true)); reopen(); });
+    el.querySelectorAll('[data-edit]').forEach(x => x.onchange = async () => {
+      if (x.dataset.f === 'item' && !x.value.trim()) return reopen(); // a name cannot be empty
+      await api('PATCH', `/api/bring/${x.dataset.edit}`, { [x.dataset.f]: x.value.trim() }).catch(e => toast(e.message, true));
+      await refresh();
+    });
     el.querySelectorAll('[data-s-del]').forEach(b => b.onclick = async () => { await api('DELETE', `/api/bring/${b.dataset.sDel}`).catch(e => toast(e.message, true)); reopen(); });
     $('#n-all', el)?.addEventListener('click', async () => { for (const b of needs.filter(x => x.assignee_id == null)) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); reopen(); });
     const ta = $('#n-text', el);
@@ -1122,6 +1127,17 @@ async function saveIdea(body, draft) {
   }
   return draft.id ? api('PATCH', `/api/ideas/${draft.id}`, body) : api('POST', '/api/ideas', body);
 }
+/** Writes the edited list of an existing idea; who brings what stays. */
+async function saveNeeds(ideaId, before, rows) {
+  const kept = new Map(rows.filter(n => n.id && n.item.trim()).map(n => [n.id, n]));
+  for (const old of before) {
+    const n = kept.get(old.id);
+    if (!n) await api('DELETE', `/api/bring/${old.id}`);
+    else if (n.item !== old.item || (n.qty || '') !== (old.qty || '')) await api('PATCH', `/api/bring/${old.id}`, { item: n.item.trim(), qty: n.qty || '' });
+  }
+  const items = rows.filter(n => !n.id && n.item.trim()).map(n => ({ ...n, idea_id: ideaId, assignee_id: null }));
+  if (items.length) await api('POST', '/api/bring', { items });
+}
 const ideaFields = draft => `
     <label for="f-title">Title</label><input id="f-title" value="${esc(draft.title)}">
     <label for="f-desc">Description</label><textarea id="f-desc" rows="2">${esc(draft.description)}</textarea>
@@ -1150,34 +1166,40 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
       <div class="row wrap" style="margin-top:0.4rem">${sim.slice(0, 2).map(s => `<button class="btn small" data-upvote="${s.id}">${icon('up')} Vote “${esc(s.title)}” instead</button>`).join('')}</div>
     </div>` : ''}
     ${ideaFields(draft)}
-    ${draft.id ? '' : `<label>${draft.kind === 'food' ? 'Ingredients to buy / bring' : 'What we need'}</label><div class="needs-chips" id="f-needs"></div>
-      <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>`}
+    <label>${draft.kind === 'food' ? 'Ingredients to buy / bring' : 'What we need'}</label><div id="f-needs"></div>
+    <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>
     <p class="muted">${draft.lat != null ? `${icon('pin')} Location found` : 'No pin yet: it will be looked up from “Place”.'}</p>
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="f-save">${saveLabel}</button></div>
   `, (el, close) => {
     const kindSync = () => el.querySelectorAll('.nofood').forEach(x => { x.style.display = $('#f-kind', el).value === 'food' || x.hidden ? 'none' : ''; });
     $('#f-kind', el).addEventListener('change', kindSync); kindSync();
-    if (!draft.id) {
-      draft.needs = draft.needs || [];
-      const drawNeeds = () => {
-        $('#f-needs', el).innerHTML = draft.needs.map((n, k) => `<button class="need" data-rm="${k}" aria-label="Remove ${esc(n.item)}">${esc(n.item)} ${icon('x')}</button>`).join('') || '<span class="muted">Nothing yet</span>';
-        el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { draft.needs.splice(Number(b.dataset.rm), 1); drawNeeds(); });
-      };
-      const addNeed = () => {
-        const v = $('#f-need', el).value.split(',').map(x => x.trim()).filter(Boolean);
-        draft.needs.push(...v.map(item => ({ item, category: draft.kind === 'activity' ? 'gear' : 'food' })));
-        $('#f-need', el).value = ''; drawNeeds();
-      };
-      $('#f-need-add', el).onclick = addNeed;
-      $('#f-need', el).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addNeed(); } };
-      drawNeeds();
-    }
+    // edited on a copy, so Cancel changes nothing
+    const before = draft.id ? S.bring.filter(b => b.idea_id === draft.id) : [];
+    const rows = (draft.id ? before : draft.needs || []).map(n => ({ ...n }));
+    if (!draft.id) draft.needs = rows;
+    const drawNeeds = () => {
+      $('#f-needs', el).innerHTML = rows.map((n, k) => `<div class="need-row">
+        <input class="grow" data-n="${k}" data-f="item" value="${esc(n.item)}" aria-label="Item">
+        <input class="qty" data-n="${k}" data-f="qty" value="${esc(n.qty)}" placeholder="how much" aria-label="How much ${esc(n.item)}">
+        <button type="button" class="btn small ghost" data-rm="${k}" aria-label="Remove ${esc(n.item)}">${icon('trash')}</button></div>`).join('') || '<span class="muted">Nothing yet</span>';
+      el.querySelectorAll('[data-n]').forEach(x => x.oninput = () => { rows[x.dataset.n][x.dataset.f] = x.value; });
+      el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { rows.splice(Number(b.dataset.rm), 1); drawNeeds(); });
+    };
+    const addNeed = () => {
+      const v = $('#f-need', el).value.split(',').map(x => x.trim()).filter(Boolean);
+      rows.push(...v.map(item => ({ item, category: $('#f-kind', el).value === 'activity' ? 'gear' : 'food' })));
+      $('#f-need', el).value = ''; drawNeeds();
+    };
+    $('#f-need-add', el).onclick = addNeed;
+    $('#f-need', el).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addNeed(); } };
+    drawNeeds();
     el.querySelectorAll('[data-upvote]').forEach(b => b.onclick = async () => {
       await act(() => api('POST', `/api/ideas/${b.dataset.upvote}/vote`, { value: 1 }), 'Voted');
       ls.del('draft'); close();
     });
     $('#f-save', el).onclick = async () => {
-      try { await act(() => saveIdea(readIdeaForm(el, draft), draft), draft.id ? 'Saved' : 'Posted'); }
+      addNeed(); // typed but not yet added
+      try { await act(async () => { await saveIdea(readIdeaForm(el, draft), draft); if (draft.id) await saveNeeds(draft.id, before, rows); }, draft.id ? 'Saved' : 'Posted'); }
       catch { return; }
       if (!draft.id) ls.del('draft');
       close();
@@ -1246,6 +1268,7 @@ function scheduleForm(x) {
     <label for="s-title">Title</label><input id="s-title" value="${esc(x.title)}" placeholder="e.g. Raclette night, Nap & board games">
     <label for="s-note">Note</label><input id="s-note" value="${esc(x.note)}" placeholder="meet 10:00 at the car">
     <div id="s-cook-wrap"><label for="s-cook">Who cooks</label><select id="s-cook">${memberOpts(x.cook_id, '–')}</select></div>
+    ${x.id && S.ideas.some(i => i.id === x.idea_id) ? `<button class="btn light block" id="s-needs" style="margin-top:0.75rem">${icon('list')} Things to bring</button>` : ''}
 
     ${!isNew && x.kind === 'meal' && S.ai ? `<button class="btn light block" id="s-shop" style="margin-top:0.75rem">${icon('cart')} Shopping list for this meal</button>` : ''}
     <div class="actions">
@@ -1261,6 +1284,7 @@ function scheduleForm(x) {
       const i = S.ideas.find(y => y.id === Number(ideaSel.value));
       if (i) { $('#s-title', el).value = i.title; kindSel.value = i.kind === 'activity' ? 'activity' : 'meal'; syncKind(); }
     };
+    $('#s-needs', el)?.addEventListener('click', () => needsSheet(x.idea_id));
     $('#s-save', el).onclick = async () => {
       const body = {
         date: $('#s-date', el).value, slot: $('#s-slot', el).value, kind: kindSel.value,
