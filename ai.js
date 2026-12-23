@@ -181,7 +181,7 @@ Turn the user's link content or note into ONE fully worked-out idea card, so nob
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
 "place":"the destination exactly as you would type it into Google Maps: name of the business, trailhead car park or sight, then town, e.g. 'Restaurant Adler, Hinterzarten'; no street numbers unless the link or note gave them; never coordinates; null if there is nowhere to go","stay":"exact name of the closest stay from the list, or null",
 "duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
-"needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other"}]}
+"needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other","each":false}]}
 kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
 For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
 For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets${hasDogs(ctx) ? ', what to watch out for with the dogs' : ''}). needs = at most 4 special shared things that would really be missed (e.g. sledges, board game, raclette grill); usually an empty list. ${NOT_OBVIOUS}
@@ -200,14 +200,16 @@ export function tidyDetails(text) {
   return t.replace(/^(Serves[^\n]*?)\.\s*\n/, '$1\n');
 }
 
-const NOT_OBVIOUS = 'Never list obvious things people take anyway: clothes, shoes, phones, chargers, water bottles, or anything for the dogs (leashes, bowls, food, poop bags, towels).';
+const NOT_OBVIOUS = 'Never list obvious things people take anyway: clothes, phones, chargers, water bottles, or anything for the dogs (leashes, bowls, food, poop bags, towels). Set each=true for gear every person needs their own of (e.g. hiking boots, headlamp, swimwear) and name it the same way every time; each=false for things one of is enough for everybody.';
 /** The model lists them anyway now and then, so drop them here too. */
 const isObvious = n => n.category === 'dogs'
-  || /\b(leash(es)?|poo(p)? ?bags?|dog (bowls?|food|treats?|towels?)|water bowls?|phones?|chargers?|water bottles?|(warm |winter )?(clothes|clothing|layers|jackets?|coats?|boots|shoes|socks|gloves|hats?))\b/i.test(String(n.item));
+  || /\b(leash(es)?|poo(p)? ?bags?|dog (bowls?|food|treats?|towels?)|water bowls?|phones?|chargers?|water bottles?|(warm |winter )?(clothes|clothing|layers|jackets?|coats?|socks|gloves|hats?))\b/i.test(String(n.item))
+  || (!n.each && /\b(boots|shoes)\b/i.test(String(n.item))); // footwear only as a "bring your own"
 
 const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item && !isObvious(n)).slice(0, 15).map(n => ({
   item: (s => s[0].toUpperCase() + s.slice(1))(String(n.item).trim().slice(0, 80)), qty: n.qty ? String(n.qty).slice(0, 40) : null,
   category: ['food', 'gear', 'dogs', 'other'].includes(n.category) ? n.category : 'other',
+  ...(n.each === true && { each: true }),
 }));
 
 /** Turn a link and/or a free-text note into an idea draft. */
@@ -247,7 +249,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
 export async function suggestNeeds({ idea, existing = [], ctx = '', people = groupSize(ctx) }) {
   const ai = await glmJson(
     `${ctx}\n\nFor a dish: every ingredient of a proper recipe for ${people} people with amounts (max 15; skip salt, pepper, oil, water). For an activity: only special shared things that would really be missed (max 4, often none). ${NOT_OBVIOUS} Skip what every rental has.
-Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}`,
+Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}`,
     `${idea.kind}: ${idea.title}\n${idea.description || ''}\n${idea.details || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
   );
   const have = new Set(existing.map(b => norm(b.item)));
@@ -261,7 +263,7 @@ export async function brainstorm({ text, stays = [], ctx = '', people = groupSiz
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost).
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}]}`,
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
     text,
   );
   const out = [];
@@ -294,7 +296,7 @@ export async function bringFromPlan({ schedule = [], ideas = [], bring = [], ctx
     `${ctx}\n
 For each planned item, list what the group must bring or buy (ingredients for cooking meals, plus only special gear that would really be missed). Restaurants need nothing. ${NOT_OBVIOUS}
 Skip things every rental has (plates, pots, salt, towels). Max 25 items total, merge duplicates.
-Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","for":"#id of the planned item"}]}`,
+Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false,"for":"#id of the planned item"}]}`,
     `Already on the list: ${bring.map(b => b.item).join(', ') || 'nothing'}\nPlanned:\n${lines.join('\n')}`,
   );
   const have = new Set(bring.map(b => norm(b.item)));
@@ -306,6 +308,7 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
     out.push({
       item: String(i.item).slice(0, 80), qty: i.qty ? String(i.qty).slice(0, 40) : null,
       category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
+      ...(i.each === true && { each: true }),
       assignee_id: null, idea_id: src?.idea_id ?? null, note: src && !src.idea_id ? `for ${src.title}`.slice(0, 80) : null,
     });
   }
@@ -380,7 +383,7 @@ Reply with JSON only: {"tips":[{"text":"one short friendly sentence"}]} with 0 t
 export async function parseBring({ text, members = [] }) {
   const ai = await glmJson(
     `Split the user's note into a packing / bring list for a group trip. Members: ${members.map(m => m.name).join(', ') || 'unknown'}.
-Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","who":"member name or null"}]}`,
+Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","who":"member name or null","each":false}]}`,
     text,
   );
   const byName = n => members.find(m => m.name.toLowerCase() === String(n || '').toLowerCase());
@@ -388,7 +391,8 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
     item: String(i.item).slice(0, 80),
     qty: i.qty ? String(i.qty).slice(0, 40) : null,
     category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
-    assignee_id: byName(i.who)?.id ?? null,
+    ...(i.each === true && { each: true }),
+    assignee_id: i.each === true ? null : byName(i.who)?.id ?? null,
   }));
 }
 
@@ -449,7 +453,7 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
     `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}`,
     `Ideas: ${state.ideas.filter(i => !i.archived).map(i => `#${i.id} ${i.title} (${i.kind}, ${i.score} pts)`).join('; ')}`,
     `Plan: ${state.schedule.map(x => `#${x.id} ${x.date} ${x.slot}: ${x.title}${x.idea_id ? ` [idea #${x.idea_id}]` : ''}`).join('; ') || 'empty'}`,
-    `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
+    `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''}${b.each ? ' (everyone brings own)' : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
   ].join('\n');
   const ai = await glmJson(
     `You are the voice assistant of a trip planner app, used by someone with low vision. Turn the spoken command into actions.

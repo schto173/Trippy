@@ -204,6 +204,12 @@ html.easy .item .t { font-size: 1.15rem; }
 .voted .mine.no { color: var(--muted); }
 .voted + .card { margin-bottom: 0.8rem; }
 .chips .chip { flex: none; }
+.eachsw { display: inline-flex; gap: 0.3rem; align-items: center; min-height: 2rem; padding: 0.1rem 0.6rem; border-radius: 999px; border: 1.5px solid var(--line); background: var(--paper); font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.eachsw.on { background: var(--forest); border-color: var(--forest); color: #fff; }
+.mate { display: inline-flex; align-items: center; gap: 0.15rem; min-height: var(--tap); min-width: var(--tap); justify-content: center; padding: 0 0.6rem; font-weight: 600; font-size: 0.85rem; border-radius: 999px; border: 1.5px dashed var(--line); background: #fff; cursor: pointer; }
+.mate.on { border-style: solid; border-color: var(--forest); }
+.pick { display: flex; gap: 0.7rem; align-items: center; min-height: var(--tap); font-size: 1.05rem; font-weight: 600; color: var(--ink); }
+.pick input { width: 1.5rem; min-height: 1.5rem; flex: none; }
 .need-row { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.35rem; }
 .need-row input { min-width: 0; }
 .need-row input.grow { flex: 1; width: auto; }

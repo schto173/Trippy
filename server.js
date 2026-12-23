@@ -1,3 +1,4 @@
+import { groupIds } from './public/group.js';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -140,6 +141,14 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.post('/api/bring/:id/claim', wrap(req => { db.claimBring(id(req), req.me.id); }));
   app.patch('/api/bring/:id', wrap(req => { db.updateBring(id(req), req.body); }));
   app.delete('/api/bring/:id', wrap(req => { db.deleteBring(id(req)); }));
+
+  // groups and personal packing ticks
+  app.put('/api/group', wrap(req => { db.setGroup(req.me.id, Array.isArray(req.body.member_ids) ? req.body.member_ids : []); }));
+  app.post('/api/packed', wrap(req => {
+    const who = Number(req.body.member_id) || req.me.id;
+    if (!groupIds(db.state().members, req.me.id).includes(who)) throw Object.assign(new Error('Only for yourself or your group'), { status: 403 });
+    db.setPacked(req.body.item, who, !!req.body.packed);
+  }));
 
   app.post('/api/checkin', wrap(req => { db.checkin(req.me.id, req.body || {}); }));
 

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { komootRoute } from './public/komoot.js';
+import { itemKey } from './public/group.js';
 import { isMapsLink } from './public/places.js';
 import { parseCoordsFromUrl } from './ai.js';
 
@@ -36,7 +37,7 @@ CREATE TABLE IF NOT EXISTS bring (
 
 const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
-const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id'];
+const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id', 'each'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
 
 /** Komoot and Google Maps links go to their own fields, wherever they were typed. */
@@ -56,6 +57,8 @@ const pick = (obj, fields) => {
   for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f] === '' ? null : obj[f];
   if (out.participants !== undefined && typeof out.participants !== 'string') out.participants = JSON.stringify(out.participants || []);
   if (out.done !== undefined) out.done = out.done ? 1 : 0;
+  if (out.each !== undefined) out.each = out.each ? 1 : 0;
+  if (out.each) Object.assign(out, { assignee_id: null, done: 0 }); // everyone brings their own
   return out;
 };
 
@@ -83,6 +86,9 @@ export function openDb(path = ':memory:') {
     db.exec('UPDATE ideas SET route_checked = NULL WHERE pin_exact = 1'); // routes read again, so their car park lands in the new field
   }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
+  if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'each')) db.exec('ALTER TABLE bring ADD COLUMN each INTEGER DEFAULT 0');
+  if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'team')) db.exec('ALTER TABLE members ADD COLUMN team INTEGER');
+  db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Our trip');
@@ -122,6 +128,20 @@ export function openDb(path = ':memory:') {
       db.prepare("UPDATE members SET checkin_text = ?, checkin_lat = ?, checkin_lng = ?, checkin_at = datetime('now') WHERE id = ?")
         .run(text || null, lat ?? null, lng ?? null, memberId);
     },
+    /** My group is exactly me plus the ticked people; a group of one is no group. */
+    setGroup(memberId, ids = []) {
+      const known = new Set(db.prepare('SELECT id FROM members').all().map(m => m.id));
+      const mates = [...new Set(ids.map(Number))].filter(x => known.has(x) && x !== memberId);
+      db.prepare('UPDATE members SET team = NULL WHERE team = (SELECT team FROM members WHERE id = ?)').run(memberId);
+      const team = (db.prepare('SELECT MAX(team) AS t FROM members').get().t || 0) + 1;
+      if (mates.length) for (const id of [memberId, ...mates]) db.prepare('UPDATE members SET team = ? WHERE id = ?').run(team, id);
+      db.exec('UPDATE members SET team = NULL WHERE team IN (SELECT team FROM members GROUP BY team HAVING COUNT(*) < 2)');
+    },
+    setPacked(item, memberId, on) {
+      const key = itemKey(item);
+      if (!key) throw new Error('item required');
+      db.prepare(on ? 'INSERT OR IGNORE INTO packed (member_id, item) VALUES (?, ?)' : 'DELETE FROM packed WHERE member_id = ? AND item = ?').run(memberId, key);
+    },
     // settings + stays
     setTripName: name => db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(String(name).slice(0, 80), 'trip_name'),
     /** Trip-wide settings that shape the AI: name, group size, dogs (free text, empty = none), notes (diet, interests, car...). */
@@ -148,7 +168,7 @@ export function openDb(path = ':memory:') {
       if (!d.title) throw new Error('title required');
       const id = insert('ideas', { ...d, created_by: memberId });
       for (const n of Array.isArray(data.needs) ? data.needs.slice(0, 30) : []) {
-        if (n?.item) insert('bring', { ...pick(n, ['item', 'qty', 'category']), idea_id: id, created_by: memberId });
+        if (n?.item) insert('bring', { ...pick(n, ['item', 'qty', 'category', 'each']), idea_id: id, created_by: memberId });
       }
       return id;
     },
@@ -260,11 +280,12 @@ export function openDb(path = ':memory:') {
         })(),
         ai_tips: JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get('ai_tips')?.value || '[]'),
         stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
-        members: db.prepare('SELECT id, name, emoji, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
+        members: db.prepare('SELECT id, name, emoji, team, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
         ideas,
         schedule: db.prepare('SELECT * FROM schedule ORDER BY date, id').all()
           .map(s => ({ ...s, participants: JSON.parse(s.participants || '[]') })),
         bring: db.prepare('SELECT * FROM bring ORDER BY done, category, id').all(),
+        packed: db.prepare('SELECT member_id, item FROM packed ORDER BY item, member_id').all(),
       };
     },
   };

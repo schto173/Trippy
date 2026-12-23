@@ -38,6 +38,9 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 ### Photos
 Optional: **⋯ → Find a photo** on an idea. It comes from the linked page or Wikimedia Commons, picked by GLM's vision model, and shows as a small thumbnail. Remove it in the same menu, or paste your own under **Edit → Photo link**. `PHOTOS=off` disables the search.
 
+### Groups and packing
+**Bring → Who do you pack with?** puts people (a family, a couple) in one group: what one of them says they bring shows for all as "we bring". Voting stays per person. Items are either **one for all** or **each person** (on everyone's own list once, however many activities need it).
+
 ### Parking
 Optional per idea (**⋯ → Edit → Parking**: a name or a Google Maps link). When set, **Go**, **Navigate** and "go there" lead to the parking. Komoot routes fill it in by themselves.
 

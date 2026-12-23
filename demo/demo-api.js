@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v8';
+  const KEY = 'trip-demo-v99';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -50,6 +50,10 @@
     s({ date: day(6), slot: 'dinner', kind: 'meal', title: 'Cook: Raclette night', idea_id: f, cook_id: 1 });
     s({ date: day(7), slot: 'afternoon', kind: 'activity', title: 'Sledging at Feldberg', idea_id: a, note: 'Leave 13:00, bring dog towels' });
     const bring = (item, qty, category, assignee_id, done = 0, note = null, idea_id = null) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note, idea_id });
+    bring('Hiking boots', null, 'gear', null, 0, null, b); bring('Hiking boots', null, 'gear', null, 0, null, g); bring('Headlamp', null, 'gear', null, 0, null, a);
+    for (const x of st.bring) x.each = 1;
+    st.members[0].team = st.members[1].team = 1; st.members[2].team = st.members[3].team = 2;
+    st.packed = [{ member_id: 2, item: 'hiking boots' }];
     bring('Raclette machine', null, 'gear', 1, 0, null, f); bring('Raclette cheese', '1 kg', 'food', 1, 0, null, f); bring('Small potatoes', '1.5 kg', 'food', 4, 1, null, f); bring('Cornichons', '1 jar', 'food', null, 0, null, f);
     bring('Sledges', '2', 'gear', 3, 0, null, a); bring('Waterproof gloves', 'everyone', 'gear', null, 0, null, a); bring('Thermos with tea', null, 'gear', null, 0, null, a);
     bring('Dog leashes & poop bags', null, 'dogs', 2, 1, null, b); bring('Snacks for the walk', null, 'food', null, 0, null, b);
@@ -76,7 +80,7 @@
     }).sort((a, b) => a.archived - b.archived || b.score - a.score || b.id - a.id);
     return {
       trip_name: st.trip_name, trip: { name: st.trip_name, ...st.trip }, stays: [...st.stays].sort((a, b) => String(a.start_date).localeCompare(String(b.start_date))),
-      members: st.members, ideas, schedule: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id),
+      members: st.members, packed: st.packed || [], ideas, schedule: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id),
       bring: [...st.bring].sort((a, b) => a.done - b.done || a.category.localeCompare(b.category) || a.id - b.id),
       me: 1, ai: true, weather: fakeWeather(), ai_tips: [],
     };
@@ -355,6 +359,18 @@
     }],
     ['PATCH', /^\/api\/bring\/(\d+)$/, (b, id) => { const x = clean(b); if ('done' in x) x.done = x.done ? 1 : 0; Object.assign(find(st.bring, id), x); }],
     ['DELETE', /^\/api\/bring\/(\d+)$/, (b, id) => { st.bring = st.bring.filter(x => x.id !== id); }],
+    ['PUT', /^\/api\/group$/, (b) => {
+      const mates = (b.member_ids || []).map(Number).filter(x => x !== 1);
+      const old = st.members[0].team, team = Math.max(0, ...st.members.map(m => m.team || 0)) + 1;
+      for (const m of st.members) if (old != null && m.team === old) m.team = null;
+      if (mates.length) for (const m of st.members) if (m.id === 1 || mates.includes(m.id)) m.team = team;
+      for (const m of st.members) if (m.team != null && st.members.filter(o => o.team === m.team).length < 2) m.team = null;
+    }],
+    ['POST', /^\/api\/packed$/, (b) => {
+      const item = String(b.item).trim().toLowerCase(), member_id = Number(b.member_id) || 1;
+      st.packed = (st.packed || []).filter(p => p.item !== item || p.member_id !== member_id);
+      if (b.packed) st.packed.push({ member_id, item });
+    }],
     ['POST', /^\/api\/checkin$/, (b) => { Object.assign(find(st.members, 1), { checkin_text: b.text || null, checkin_lat: b.lat ?? 47.903, checkin_lng: b.lng ?? 8.106, checkin_at: stamp(0) }); }],
     ['POST', /^\/api\/ai\/idea$/, async (b) => { await wait(900); return fakeIdea(b); }],
     ['POST', /^\/api\/ai\/brainstorm$/, async (b) => { await wait(1100); return { ideas: fakeBrainstorm(b) }; }],
