@@ -806,7 +806,7 @@ function dayNav(d) {
   const nextStay = S.stays.find(s => s.start_date === d && s !== st);
   const easy = isEasy();
   return `
-    <div class="daynav">
+    <div class="daynav ${wx(d) ? `sky-${wx(d)}` : ''}">
       <div class="head">
         <button class="arrow" data-day="${days[idx - 1] || ''}" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous day">${icon('left')}</button>
         <div class="title" aria-live="polite"><b>${d === today ? 'Today' : easy ? new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : fmtDay(d)}</b>${d === today ? `<span>${fmtDay(d)}</span>` : easy ? `<span>${new Date(d + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}</span>` : ''}</div>
@@ -817,9 +817,10 @@ function dayNav(d) {
         ${days.map(x => {
           const s = stayForDay(x);
           const c = count(x);
-          return `<button data-day="${x}" class="${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-pressed="${x === d}" aria-label="${fmtDay(x)}, ${wx(x) ? WX[wx(x)][1] + ', ' : ''}${c} planned">
-            <small>${new Date(x + 'T12:00').toLocaleDateString(undefined, { weekday: 'narrow' })}</small>
+          return `<button data-day="${x}" class="${wx(x) ? `sky-${wx(x)}` : ''} ${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-pressed="${x === d}" aria-label="${fmtDay(x)}, ${wx(x) ? WX[wx(x)][1] + ', ' : ''}${c} planned">
+            <small>${new Date(x + 'T12:00').toLocaleDateString(undefined, { weekday: easy ? 'short' : 'narrow' })}</small>
             <span class="n">${Number(x.slice(8))}</span>
+            <span class="wxs">${wx(x) ? icon(WX[wx(x)][0]) : ''}${easy && wx(x) ? `<em>${WX[wx(x)][1]}</em>` : ''}</span>
             <span class="dots">${'<i></i>'.repeat(Math.min(c, 4))}</span></button>`;
         }).join('')}
       </div>
@@ -857,7 +858,7 @@ function renderPlan(view) {
   view.innerHTML = `
     ${dayNav(d)}
     ${tipCard()}
-    <div class="card" id="daycard">
+    <div class="card ${wx(d) ? `sky-${wx(d)}` : ''}" id="daycard">
       ${SLOTS.map(sl => {
         const its = items.filter(x => x.slot === sl.id);
         return `<div class="slot ${sl.meal ? 'meal-slot' : ''}">
