@@ -41,7 +41,7 @@ const meta = (html, name) => {
 
 /** Fetch a page and reduce it to a few fields + plain text. Never throws. */
 export async function fetchPage(url, { timeoutMs = 8000 } = {}) {
-  const out = { url, finalUrl: url, title: '', description: '', text: '', coords: parseCoordsFromUrl(url) };
+  const out = { url, finalUrl: url, title: '', description: '', text: '', image: '', coords: parseCoordsFromUrl(url) };
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': UA, 'Accept-Language': 'en,de;q=0.8,fr;q=0.7' },
@@ -55,6 +55,7 @@ export async function fetchPage(url, { timeoutMs = 8000 } = {}) {
     const html = (await res.text()).slice(0, 1_500_000);
     out.title = meta(html, 'og:title') || decodeEntities(html.match(/<title[^>]*>([^<]*)/i)?.[1] || '').trim();
     out.description = meta(html, 'og:description') || meta(html, 'description');
+    out.image = meta(html, 'og:image') || '';
     out.coords ||= parseCoordsFromUrl(html.match(/https:\/\/www\.google\.[a-z.]+\/maps[^"'\s]*/)?.[0]);
     if (!out.coords) {
       const lat = html.match(/"latitude"\s*:\s*"?(-?\d{1,2}\.\d+)/)?.[1] || meta(html, 'place:location:latitude');

@@ -52,6 +52,9 @@ export function openDb(path = ':memory:') {
   // migrations
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'details')) db.exec('ALTER TABLE ideas ADD COLUMN details TEXT');
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'route_url')) db.exec('ALTER TABLE ideas ADD COLUMN route_url TEXT');
+  for (const col of ['image_url', 'image_page', 'image_credit']) {
+    if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} TEXT`);
+  }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -123,7 +126,22 @@ export function openDb(path = ':memory:') {
       }
       return id;
     },
-    updateIdea: (id, data) => update('ideas', id, pick({ ...data, archived: undefined }, IDEA_FIELDS)),
+    updateIdea(id, data) {
+      const old = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
+      if (!old) return;
+      const changes = pick({ ...data, archived: undefined }, IDEA_FIELDS);
+      const typed = data.image_url === undefined ? undefined : String(data.image_url || '').trim();
+      const shown = old.image_url && old.image_url !== 'none' ? old.image_url : '';
+      if (typed !== undefined && typed !== shown) {
+        // the group pasted their own photo, or removed it
+        Object.assign(changes, { image_url: typed || 'none', image_page: null, image_credit: null });
+      } else if (['title', 'place'].some(k => changes[k] !== undefined && (changes[k] || '') !== (old[k] || ''))) {
+        Object.assign(changes, { image_url: null, image_page: null, image_credit: null }); // search again
+      }
+      update('ideas', id, changes);
+    },
+    /** Result of the photo search; null means nothing fitted. */
+    setPhoto: (id, p) => update('ideas', id, { image_url: p?.url || 'none', image_page: p?.page || null, image_credit: p?.credit || null }),
     archiveIdea: (id, archived = true) => db.prepare('UPDATE ideas SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id),
     deleteIdea(id) {
       db.prepare('DELETE FROM votes WHERE idea_id = ?').run(id);

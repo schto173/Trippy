@@ -11,6 +11,8 @@ services:
       GLM_API_KEY: ${GLM_API_KEY:-}
       GLM_BASE_URL: ${GLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}
       GLM_MODEL: ${GLM_MODEL:-glm-5.3}
+      GLM_VISION_MODEL: ${GLM_VISION_MODEL:-glm-4.6v}
+      PHOTOS: ${PHOTOS:-on}
     volumes:
       # SQLite database; not in git, so deploys (git reset --hard) leave it alone
       - ./data:/data

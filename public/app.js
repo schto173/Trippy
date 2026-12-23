@@ -510,6 +510,7 @@ function ideaCard(i, n, isScheduled) {
         </div>
         <div class="score" aria-label="${i.score} points">${i.score}<small>points</small></div>
       </div>
+      ${photoBlock(i)}
       ${i.description ? `<p style="margin:0.5rem 0 0.25rem">${esc(i.description)}</p>` : ''}
       <div>${tags}${i.kind === 'food' || !hasDogs() ? '' : dogTag}</div>
       ${i.details ? `<details class="idetails" ${easy ? 'open' : ''}><summary>${icon(i.kind === 'food' ? 'cook' : 'list')} ${i.kind === 'food' ? 'Recipe' : 'Details'}</summary>
@@ -577,6 +578,13 @@ function routeForm(i) {
       close();
     };
   });
+}
+
+/** The idea's photo; 'none' means nothing fitted or it was removed. */
+function photoBlock(i) {
+  if (!/^https:\/\//.test(i?.image_url || '')) return '';
+  return `<figure class="photo"><img src="${esc(i.image_url)}" alt="Photo: ${esc(i.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.hidden=true">
+    ${i.image_credit ? `<figcaption>${i.image_page ? `<a href="${esc(i.image_page)}" target="_blank" rel="noopener">${esc(i.image_credit)}</a>` : esc(i.image_credit)}</figcaption>` : ''}</figure>`;
 }
 
 function needsBlock(i) {
@@ -983,6 +991,7 @@ function renderToday(view) {
     ${next ? `<div class="card nextup">
       <div class="muted"><b class="nowtag ${current ? 'live' : ''}">${current ? 'Now' : isToday ? 'Next' : 'First up'}</b> · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
       <h2>${icon(ITEM_KINDS[next.kind]?.[0] || 'hike')} ${esc(next.title)}</h2>
+      ${photoBlock(idea(next))}
       ${next.note ? `<p>${esc(next.note)}</p>` : ''}
       ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
       ${goBtn(next)}
@@ -1083,7 +1092,7 @@ function readIdeaForm(el, draft) {
     title: $('#f-title', el).value.trim(), description: $('#f-desc', el).value.trim(), details: $('#f-details', el).value.trim(),
     kind: $('#f-kind', el).value, stay_id: $('#f-stay', el).value ? Number($('#f-stay', el).value) : null,
     duration: $('#f-dur', el).value, cost: $('#f-cost', el).value, dogs: $('#f-dogs', el).value,
-    weather: $('#f-weather', el).value, place: $('#f-place', el).value.trim(), url: $('#f-url', el).value.trim(), route_url: $('#f-route', el).value.trim(),
+    weather: $('#f-weather', el).value, place: $('#f-place', el).value.trim(), url: $('#f-url', el).value.trim(), route_url: $('#f-route', el).value.trim(), image_url: $('#f-image', el)?.value.trim(),
     lat: draft.lat ?? null, lng: draft.lng ?? null,
     needs: draft.id ? undefined : draft.needs,
   };
@@ -1110,6 +1119,7 @@ const ideaFields = draft => `
       <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
     </div>
     <div class="nofood"><label for="f-place">Place (name as on Google Maps)</label><input id="f-place" value="${esc(isCoords(draft.place) ? draft.title : draft.place)}" placeholder="Restaurant Adler, Hinterzarten"></div>
+    ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(draft.image_url === 'none' ? '' : draft.image_url)}" placeholder="found automatically">` : ''}
     <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
     <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>`;
 
@@ -1656,6 +1666,7 @@ document.addEventListener('click', async e => {
     const i = S.ideas.find(x => x.id === Number(d.ideaMenu));
     return menu(i.title, [
       { label: `${icon('edit')} Edit`, run: () => ideaForm(i, { title: 'Edit idea', saveLabel: 'Save' }), keep: true },
+      ...(/^https:/.test(i.image_url || '') ? [{ label: `${icon('x')} Remove photo`, run: () => act(() => api('PATCH', `/api/ideas/${i.id}`, { image_url: '' }), 'Photo removed') }] : []),
       { label: `${icon('archive')} ${i.archived ? 'Bring back' : 'Archive (not this time)'}`, run: () => act(() => api('POST', `/api/ideas/${i.id}/archive`, { archived: !i.archived })) },
       { label: `${icon('trash')} Delete`, cls: 'danger', run: async () => (await ask('Delete this idea for everyone?')) && act(() => api('DELETE', `/api/ideas/${i.id}`), 'Deleted') },
     ]);
