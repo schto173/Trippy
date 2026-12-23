@@ -199,6 +199,11 @@ html.easy .item .t { font-size: 1.15rem; }
 .bring-row:first-child { border-top: 0; }
 .bring-row.done .t { text-decoration: line-through; color: var(--muted); }
 .bring-row .t { font-weight: 650; }
+.voted { display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: var(--tap); text-align: left; background: #fff; border: 1.5px solid var(--line); border-radius: 0.65rem; padding: 0.4rem 0.7rem; margin-bottom: 0.4rem; font-weight: 650; cursor: pointer; }
+.voted .mine { display: flex; color: var(--pine, #1f4d3a); }
+.voted .mine.no { color: var(--muted); }
+.voted + .card { margin-bottom: 0.8rem; }
+.chips .chip { flex: none; }
 .need-row { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.35rem; }
 .need-row input { min-width: 0; }
 .need-row input.grow { flex: 1; width: auto; }

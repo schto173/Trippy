@@ -38,7 +38,7 @@ const store = {
 };
 
 let S = null; // server state
-const ui = { tab: ls.get('tab') || 'ideas', stayFilter: 'all', kindFilter: 'all', showArchived: false, day: null, othersOpen: false };
+const ui = { tab: ls.get('tab') || 'ideas', stayFilter: 'all', kindFilter: 'all', showArchived: false, day: null, othersOpen: false, openVoted: new Set() };
 let online = navigator.onLine;
 let map = null;
 try { S = JSON.parse(ls.get('state') || 'null'); } catch { S = null; }
@@ -455,17 +455,20 @@ function renderIdeas(view) {
   const live = S.ideas.filter(i => !i.archived);
   const unvoted = live.filter(i => { const v = myVote(i); return !v.value && !v.star; });
   const ideas = S.ideas.filter(i =>
-    (!ui.toVote || unvoted.includes(i)) &&
     (ui.showArchived || !i.archived) &&
     (ui.stayFilter === 'all' || String(i.stay_id) === ui.stayFilter) &&
     (ui.kindFilter === 'all' || (ui.kindFilter === 'food' ? i.kind !== 'activity' : i.kind === 'activity')));
   const scheduled = new Set(S.schedule.map(s => s.idea_id));
+  // what I voted on shrinks to a title at the bottom; tap it to get the card back
+  const voted = ideas.filter(i => !unvoted.includes(i) && !i.archived);
+  const card = i => ideaCard(i, ideas.indexOf(i), scheduled.has(i.id));
+  const big = ideas.filter(i => !voted.includes(i));
   const planning = mode() === 'planning';
   view.innerHTML = `
     ${composeBox()}
     ${planning && live.length ? `<div class="card votecount">
       <div class="row"><b class="grow">${unvoted.length ? `${unvoted.length} idea${unvoted.length > 1 ? 's' : ''} waiting for your vote` : 'You voted on every idea'}</b>
-      ${unvoted.length || ui.toVote ? `<button class="btn small ${ui.toVote ? '' : 'ember'}" data-act="tovote">${ui.toVote ? 'Show all' : 'Vote now'}</button>` : icon('check')}</div>
+      ${unvoted.length ? '' : icon('check')}</div>
       <div class="progress"><div style="width:${(100 * (live.length - unvoted.length)) / live.length}%"></div></div>
       <div class="muted" style="margin-top:0.35rem">${S.members.map(mm => `${mm.emoji} ${live.filter(i => i.votes.some(v => v.member_id === mm.id)).length}/${live.length}`).join(' · ')}</div>
     </div>` : ''}
@@ -479,9 +482,17 @@ function renderIdeas(view) {
       <button class="chip ${ui.showArchived ? 'on' : ''}" data-act="archived">${icon('archive')}Archived</button>
     </div>
     <div style="margin-top:0.6rem">
-      ${ideas.length ? ideas.map((i, n) => ideaCard(i, n, scheduled.has(i.id))).join('') :
+      ${big.length ? big.map(card).join('') : voted.length ? '' :
         `<div class="empty">${icon('idea')}<p>No ideas yet. Talk or paste a link above.</p></div>`}
-    </div>`;
+    </div>
+    ${voted.length ? `<div class="section-title">${icon('check')} You voted on <span class="count">${voted.length}</span></div>
+      ${voted.map(i => {
+        const v = myVote(i);
+        const open = ui.openVoted.has(i.id);
+        return `<button class="voted" data-voted="${i.id}" aria-expanded="${open}">
+          <span class="mine ${v.value < 0 ? 'no' : ''}" role="img" aria-label="${v.star ? 'Your must-do' : v.value < 0 ? 'You said no' : 'You said yes'}">${icon(v.star ? 'star' : v.value < 0 ? 'down' : 'up')}</span>
+          <span class="grow">${esc(i.title)}</span><span class="muted">${i.score} pts</span></button>${open ? card(i) : ''}`;
+      }).join('')}` : ''}`;
   const ta = $('#magic');
   ta.oninput = () => ls.set('draft', ta.value);
 }
@@ -1681,6 +1692,11 @@ document.addEventListener('click', async e => {
   if (d.kind) { ui.kindFilter = d.kind; return render(); }
   if (d.day) { ui.day = d.day; render(); if (isEasy()) speak(fmtDay(d.day, true)); return; }
 
+  if (d.voted) {
+    const id = Number(d.voted);
+    if (!ui.openVoted.delete(id)) ui.openVoted.add(id);
+    return render();
+  }
   if (d.vote) {
     const i = S.ideas.find(x => x.id === Number(d.vote));
     const v = Number(d.v);
@@ -1749,7 +1765,6 @@ document.addEventListener('click', async e => {
   switch (d.act) {
     case 'settings': return settingsSheet();
     case 'easy': setEasy(!isEasy()); return render();
-    case 'tovote': ui.toVote = !ui.toVote; return render();
     case 'archived': ui.showArchived = !ui.showArchived; return render();
     case 'tip-next': ui.tipIdx = (ui.tipIdx || 0) + 1; if (ui.tipIdx >= planTipsLocal().filter(x => !dismissed().has(x.id)).length) ui.tipIdx = 0; return render();
     case 'tip-off': { const off = dismissed(); off.add(ui.tipNow.id); ls.set('tips-off', JSON.stringify([...off].slice(-200))); return render(); }
