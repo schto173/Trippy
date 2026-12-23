@@ -1,5 +1,6 @@
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
+import { isCoords, placeOf, navUrl, mapUrl as gmaps } from './places.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -199,9 +200,6 @@ const stayColor = s => `var(--stay-${Math.max(0, S.stays.indexOf(s)) % 3})`;
 const fmtDay = (d, long) => new Date(d + 'T12:00').toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
 const todayIso = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
-/** Opens Google Maps and starts turn-by-turn navigation right away (Android). */
-const navUrl = (lat, lng, q) => `https://www.google.com/maps/dir/?api=1&destination=${lat != null ? `${lat},${lng}` : encodeURIComponent(q)}&dir_action=navigate`;
-const gmaps = (lat, lng, q) => lat != null ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 const ago = iso => {
   if (!iso) return '';
   const min = Math.round((Date.now() - new Date(iso.replace(' ', 'T') + 'Z')) / 60000);
@@ -519,7 +517,7 @@ function ideaCard(i, n, isScheduled) {
         <button class="btn small light" data-say-details="${i.id}">${icon('speak')} Read ${i.kind === 'food' ? 'the recipe' : 'aloud'}</button></details>` : ''}
       ${needsBlock(i)}
       <div class="row wrap" style="margin-top:0.35rem;font-size:0.9rem">
-        ${i.place || i.lat != null ? `<a href="${gmaps(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('pin')} ${esc(i.place || 'Map')}</a>` : ''}
+        ${i.place || i.lat != null ? `<a href="${gmaps(i.lat, i.lng, placeOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
         ${i.url && i.url !== i.route_url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Link</a>` : ''}
       </div>
       ${routeBlock(i)}
@@ -541,7 +539,7 @@ function routeBlock(i) {
   if (!isHike(i)) return '';
   const home = i.lat != null ? i : stay(i.stay_id) || S.stays[0];
   return `<div class="row wrap" style="margin-top:0.5rem">
-    ${home?.lat != null ? `<a class="btn small light grow" href="${komootFind(home.lat, home.lng, i.place || home.name)}" target="_blank" rel="noopener">${icon('hike')} Find on Komoot</a>` : ''}
+    ${home?.lat != null ? `<a class="btn small light grow" href="${komootFind(home.lat, home.lng, (!isCoords(i.place) && i.place) || home.name)}" target="_blank" rel="noopener">${icon('hike')} Find on Komoot</a>` : ''}
     <button class="btn small ghost grow" data-route-add="${i.id}">${icon('add')} Add route link</button>
   </div>`;
 }
@@ -871,7 +869,7 @@ function planItem(x) {
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
     ${where || idea?.route_url ? `<div class="row" style="margin-top:0.4rem">
       ${routeLink(idea, 'btn small light', 'Komoot')}
-      ${where ? `<a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.place || idea.title)}">${icon('nav')} Go</a>` : ''}
+      ${where ? `<a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, placeOf(idea))}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -976,7 +974,7 @@ function renderToday(view) {
   const goBtn = x => {
     const i = idea(x);
     if (!i || (i.lat == null && !i.place)) return '';
-    return `<a class="btn ember navbtn" href="${navUrl(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(i.place || i.title)}</a>`;
+    return `<a class="btn ember navbtn" href="${navUrl(i.lat, i.lng, placeOf(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(placeOf(i) || i.title)}</a>`;
   };
   const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
   view.innerHTML = `
@@ -992,7 +990,7 @@ function renderToday(view) {
       <div class="row wrap" style="margin-top:0.5rem"><button class="btn light grow" data-act="say-next">${icon('speak')} Read this</button><button class="btn light grow" data-act="say-day">${icon('plan')} Read the day</button></div>
     </div>` : `<div class="card nextup"><h2>${icon('rest')} ${items.length ? 'All done for today' : 'Nothing planned. Enjoy!'}</h2>
       <div class="row wrap"><button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div></div>`}
-    ${home?.lat != null ? `<a class="btn ghost block" style="margin-bottom:0.75rem" href="${navUrl(home.lat, home.lng)}" target="_blank" rel="noopener">${icon('home')} Navigate back to ${esc(home.name)}</a>` : ''}
+    ${home?.lat != null ? `<a class="btn ghost block" style="margin-bottom:0.75rem" href="${navUrl(home.lat, home.lng, home.address)}" target="_blank" rel="noopener">${icon('home')} Navigate back to ${esc(home.name)}</a>` : ''}
 
     ${items.length ? `<div class="section-title">${icon('plan')} The day</div>
     <div class="card" style="padding:0.25rem 0.9rem">
@@ -1053,7 +1051,7 @@ function mountMap(items, el = 'map') {
   for (const i of S.ideas) if (i.lat != null && !i.archived) {
     const hot = todayIds.has(i.id);
     L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
-      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng)}" target="_blank">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
+      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng, placeOf(i))}" target="_blank">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
     if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
   }
   const fit = () => pts.length && map.fitBounds(pts, { padding: [40, 40], maxZoom: 13 });
@@ -1111,7 +1109,7 @@ const ideaFields = draft => `
       <div class="nofood" ${hasDogs() ? '' : 'hidden'}><label for="f-dogs">Dogs</label><select id="f-dogs">${opts([['unknown', 'Not sure'], ['yes', 'Dogs ok'], ['no', 'No dogs']], draft.dogs)}</select></div>
       <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
     </div>
-    <div class="nofood"><label for="f-place">Place</label><input id="f-place" value="${esc(draft.place)}" placeholder="Titisee, Germany"></div>
+    <div class="nofood"><label for="f-place">Place (name as on Google Maps)</label><input id="f-place" value="${esc(isCoords(draft.place) ? draft.title : draft.place)}" placeholder="Restaurant Adler, Hinterzarten"></div>
     <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
     <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>`;
 
@@ -1365,7 +1363,7 @@ function settingsSheet() {
         <label>Name</label><input data-f="name" value="${esc(s.name)}" placeholder="Name">
         <label>Address</label>
         <div class="row"><input data-f="address" value="${esc(s.address)}" placeholder="Street, town"><button class="btn light" data-geo="${s.id}" aria-label="Find on map">${icon('pin')}</button></div>
-        <div class="muted" data-geo-status="${s.id}">${s.lat != null ? `Pin set (${s.lat.toFixed(4)}, ${s.lng.toFixed(4)})` : 'No pin yet: tap the pin button after entering the address'}</div>
+        <div class="muted" data-geo-status="${s.id}">${s.lat != null ? 'Found on the map' : 'No pin yet: tap the pin button after entering the address'}</div>
         <div class="grid2">
           <div><label>Check-in</label><input type="date" data-f="start_date" value="${esc(s.start_date)}"></div>
           <div><label>Check-out</label><input type="date" data-f="end_date" value="${esc(s.end_date)}"></div>
@@ -1399,7 +1397,7 @@ function settingsSheet() {
       const g = await api('POST', '/api/geocode', { q: f.address || f.name }).catch(e => ({ error: e.message }));
       if (g.lat == null) { status.textContent = 'Not found: try “town, country”'; return; }
       await api('PATCH', `/api/stays/${id}`, { ...f, lat: g.lat, lng: g.lng });
-      status.textContent = `Pin set (${g.lat.toFixed(4)}, ${g.lng.toFixed(4)})`;
+      status.textContent = 'Found on the map';
       refresh();
     });
     el.querySelectorAll('[data-save-stay]').forEach(b => b.onclick = async () => {
@@ -1548,7 +1546,7 @@ async function runAction(a) {
       const x = a.schedule_id ? sch(a.schedule_id) : null;
       const i = idea(a.idea_id || x?.idea_id);
       const st = a.stay_id ? stay(a.stay_id) : null;
-      const p = i?.lat != null || i?.place ? { lat: i.lat, lng: i.lng, q: i.place, name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, name: st.name } : null;
+      const p = i?.lat != null || i?.place ? { lat: i.lat, lng: i.lng, q: placeOf(i), name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, q: st.address, name: st.name } : null;
       return p ? { nav: p } : { say: 'I have no place for that.' };
     }
     case 'show': if (MODE_TABS[mode()].some(t => t[0] === a.tab)) ui.tab = a.tab; if (a.date) ui.day = a.date; return;

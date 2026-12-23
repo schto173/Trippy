@@ -1,4 +1,5 @@
 import { komootRoute } from './public/komoot.js';
+import { isCoords, placeOf } from './public/places.js';
 // AI helpers: link fetching, GLM calls (OpenAI-compatible), geocoding.
 const GLM_BASE_URL = (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '');
 const GLM_MODEL = process.env.GLM_MODEL || 'glm-5.3';
@@ -117,6 +118,10 @@ export async function glmJson(system, user, { timeoutMs = 90000 } = {}) {
   return extractJson(data.choices?.[0]?.message?.content);
 }
 
+/** A model may still answer with coordinates: keep them for the map pin, but head to the name. */
+const parsePair = s => { const [lat, lng] = String(s).match(/-?\d+\.\d+/g).map(Number); return { lat, lng }; };
+const placeName = (place, title) => placeOf({ place, title: String(title || '').slice(0, 80) || null });
+
 /** Geocode with OpenStreetMap Nominatim. Returns {lat,lng} or null. */
 export async function geocode(q) {
   if (!q) return null;
@@ -173,7 +178,7 @@ ${ctx}
 Turn the user's link content or note into ONE fully worked-out idea card, so nobody has to do the research themselves. Reply with JSON only:
 {"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English: what it is and why it's nice",
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
-"place":"searchable place name with town and country, or null","stay":"exact name of the closest stay from the list, or null",
+"place":"the destination exactly as you would type it into Google Maps: name of the business, trailhead car park or sight, then town, e.g. 'Restaurant Adler, Hinterzarten'; no street numbers unless the link or note gave them; never coordinates; null if there is nowhere to go","stay":"exact name of the closest stay from the list, or null",
 "duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
 "needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other"}]}
 kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
@@ -209,7 +214,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
   const ai = await glmJson(ideaSystem(ctx, people), parts.join('\n\n'));
 
   let coords = page?.coords || parseCoordsFromUrl(text);
-  if (!coords && ai.place) coords = await geocode(ai.place);
+  if (!coords && ai.place) coords = isCoords(ai.place) ? parsePair(ai.place) : await geocode(ai.place);
   const stay = stays.find(s => s.name.toLowerCase() === String(ai.stay || '').toLowerCase()) || nearestStay(coords, stays);
   const pickEnum = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
   return {
@@ -218,7 +223,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     description: ai.description || page?.description || '',
     details: tidyDetails(ai.details),
     url: url ? (komootRoute(url) ? url : page?.finalUrl || url) : null, // keep Komoot share tokens
-    place: ai.place || null,
+    place: placeName(ai.place, ai.title || page?.title),
     lat: coords?.lat ?? null,
     lng: coords?.lng ?? null,
     stay_id: stay?.id ?? null,
@@ -248,17 +253,17 @@ export async function brainstorm({ text, stays = [], ctx = '', people = groupSiz
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost).
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"searchable place or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}]}`,
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}]}`,
     text,
   );
   const out = [];
   for (const i of (ai.ideas || []).slice(0, 8)) {
     if (!i?.title) continue;
-    const coords = i.place ? await geocode(i.place) : null;
+    const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await geocode(i.place);
     const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
     out.push({
       kind: ['activity', 'restaurant', 'food'].includes(i.kind) ? i.kind : 'activity',
-      title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: i.place || null,
+      title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: placeName(i.place, i.title),
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
       needs: cleanNeeds(i.needs),
@@ -477,7 +482,7 @@ Reply with JSON only:
 "people":["first names mentioned, max 20"],
 "dogs":"e.g. '2 dogs (Rex, Bella)' or '' if none mentioned",
 "notes":"everything else useful for planning in one or two sentences: diet, interests, kids, car or not, budget, fitness",
-"stays":[{"name":"short name like 'Black Forest Airbnb'","address":"full address or town + country","start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}],
+"stays":[{"name":"short name like 'Black Forest Airbnb'","address":"full address or town + country, never coordinates","start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}],
 "missing":["what is still unclear, in plain words, max 3"]}`,
     text,
   );
