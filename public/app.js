@@ -606,8 +606,9 @@ function ideaCard(i, n, isScheduled) {
       <div class="links">
         ${mapsLinkOf(i) ? `<a class="lnk" href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
         ${parkingUrl(i) ? `<a class="lnk" href="${esc(parkingUrl(i))}" target="_blank" rel="noopener" aria-label="${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}">${icon('nav')} Parking</a>` : ''}
-        ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon(i.kind === 'food' ? 'cook' : 'link')} ${i.kind === 'food' ? `Recipe: ${esc(siteOf(i.url))}` : 'Website'}</a>` : ''}
-        ${i.kind === 'food' && !i.url ? `<button class="lnk" data-recipe="${i.id}">${icon('cook')} Find a recipe</button>` : ''}
+        ${i.source_url ? `<a class="lnk" href="${esc(i.source_url)}" target="_blank" rel="noopener">${icon('cook')} Recipe: ${esc(siteOf(i.source_url))}</a>` : ''}
+        ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon(i.kind === 'food' ? 'cook' : 'link')} ${i.kind === 'food' ? esc(siteOf(i.url)) : 'Website'}</a>` : ''}
+        ${i.kind === 'food' && !(i.source_url && i.url) ? `<button class="lnk ${i.source_url || i.url ? 'quiet' : ''}" data-recipe="${i.id}">${icon(i.source_url || i.url ? 'add' : 'cook')} ${i.source_url ? 'Own link' : 'Find a recipe'}</button>` : ''}
         ${komootRoute(i.route_url) ? `<button class="lnk" data-route="${i.id}">${icon('hike')} Komoot route</button>` : isHike(i) ? `<button class="lnk quiet" data-route-add="${i.id}">${icon('add')} Route</button>` : ''}
         ${S.bring.some(b => b.idea_id === i.id) ? '' : `<button class="lnk quiet" data-needs-edit="${i.id}" aria-label="Add something to bring for ${esc(i.title)}">${icon('add')} To bring</button>`}
       </div>
@@ -659,29 +660,29 @@ function routeForm(i) {
   });
 }
 
-/** Look a dish up on Chefkoch and keep the link of the recipe you like. */
+/** A dish: let the app find an English recipe, and / or keep your own link next to it. */
 function recipeForm(i) {
   sheet(`
     <h2>Recipe for ${esc(i.title)}</h2>
-    <label for="c-dish">Dish (German finds the most)</label><input id="c-dish" value="${esc(dishName(i.title))}">
-    ${S.ai ? `<button class="btn light block" id="c-ai" style="margin-top:0.6rem">${icon('sparkle')} Find one for me</button>` : ''}
-    <a class="btn light block" id="c-find" style="margin-top:0.6rem" target="_blank" rel="noopener">${icon('cook')} Search on Chefkoch</a>
-    <label for="c-url">Or paste a recipe link</label><input id="c-url" type="url" placeholder="https://www.chefkoch.de/rezepte/…">
-    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="c-save">Save</button></div>
+    ${S.ai ? `<label for="c-dish">Dish</label><input id="c-dish" value="${esc(dishName(i.title))}">
+    <button class="btn light block" id="c-ai" style="margin-top:0.6rem">${icon('sparkle')} ${i.source_url ? 'Find another recipe' : 'Find a recipe in English'}</button>` : ''}
+    <label for="c-url">Your own link, e.g. from Chefkoch</label><input id="c-url" type="url" value="${esc(i.url)}" placeholder="https://www.chefkoch.de/rezepte/…">
+    <a class="lnk quiet" id="c-find" target="_blank" rel="noopener">${icon('cook')} Search on Chefkoch</a>
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="c-save">Save link</button></div>
   `, (el, close) => {
     const dish = $('#c-dish', el), find = $('#c-find', el);
-    const sync = e => { e?.stopPropagation(); find.href = chefkochSearch(dish.value || i.title); }; // only a search word: nothing to lose
-    dish.oninput = sync; sync();
+    const sync = e => { e?.stopPropagation(); find.href = chefkochSearch(dish?.value || i.title); }; // only a search word: nothing to lose
+    if (dish) dish.oninput = sync;
+    sync();
     $('#c-ai', el)?.addEventListener('click', e => busy(e.currentTarget, 'Looking for a good one…', async () => {
       const r = await api('POST', `/api/ai/recipe/${i.id}`, { dish: dish.value });
-      if (!r.url) throw new Error('No recipe found. Try the German name of the dish');
-      if (r.recipe !== 'read') { await act(() => api('PATCH', `/api/ideas/${i.id}`, { url: r.url }), 'Linked. The app could not read it, so your ingredients stay as they are'); return close(); }
-      ideaForm({ ...i, url: r.url, details: r.details, duration: r.duration || i.duration, newNeeds: r.needs }, { title: 'Use this recipe?', saveLabel: 'Use it' });
+      if (!r.source_url) throw new Error('No recipe found, try another name for the dish');
+      ideaForm({ ...i, source_url: r.source_url, details: r.details, duration: r.duration || i.duration, newNeeds: r.needs }, { title: 'Use this recipe?', saveLabel: 'Use it' });
     }));
     $('#c-save', el).onclick = async () => {
-      const url = $('#c-url', el).value.match(/https?:\/\/\S+/)?.[0];
-      if (!url) return toast('Paste the link of the recipe', true);
-      await act(() => api('PATCH', `/api/ideas/${i.id}`, { url }), 'Recipe saved');
+      const v = $('#c-url', el).value.trim(), url = v.match(/https?:\/\/\S+/)?.[0] || '';
+      if (v && !url) return toast('Paste the full link, starting with https://', true);
+      await act(() => api('PATCH', `/api/ideas/${i.id}`, { url }), url ? 'Link saved' : 'Link removed');
       close();
     };
   });
@@ -1375,6 +1376,7 @@ function readIdeaForm(el, draft) {
     // the built link follows the place; only a different one is kept
     maps_url: [autoMapsUrl(draft), ''].includes($('#f-maps', el).value.trim()) ? '' : $('#f-maps', el).value.trim(),
     parking: $('#f-parking', el).value.trim(),
+    source_url: draft.source_url || '',
     needs: draft.id ? undefined : draft.needs,
   };
 }
@@ -1422,7 +1424,7 @@ const ideaFields = draft => `
       <div class="nofood"><label for="f-maps">Google Maps link</label><input id="f-maps" value="${esc(mapsLinkOf(draft))}" placeholder="filled in from the place"></div>
       <div class="nofood"><label for="f-parking">Parking</label><input id="f-parking" value="${esc(draft.parking)}" placeholder="name or Google Maps link"></div>
       <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>
-      <label for="f-url">Website</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
+      <label for="f-url">${draft.kind === 'food' ? 'Own recipe link' : 'Website'}</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
       ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(hasPhoto(draft) ? draft.image_url : '')}" placeholder="optional">` : ''}`)}`;
 
 function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
@@ -1434,8 +1436,7 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
       Looks similar to ${sim.map(s => `<b>${esc(s.title)}</b>`).join(', ')}.
       <div class="row wrap" style="margin-top:0.4rem">${sim.slice(0, 2).map(s => `<button class="btn small" data-upvote="${s.id}">${icon('up')} Vote “${esc(s.title)}” instead</button>`).join('')}</div>
     </div>` : ''}
-    ${draft.kind === 'food' && draft.url && (draft.recipe === 'read' || draft.newNeeds) ? `<a class="lnk" href="${esc(draft.url)}" target="_blank" rel="noopener">${icon('cook')} Recipe from ${esc(siteOf(draft.url))}</a>` : ''}
-    ${draft.recipe === 'similar' ? `<div class="tip" role="note">${icon('idea')}<div class="grow">These ingredients are the AI’s own version. <a href="${esc(draft.url)}" target="_blank" rel="noopener">This recipe on ${esc(siteOf(draft.url))}</a> is similar.</div></div>` : ''}
+    ${draft.source_url ? `<a class="lnk" href="${esc(draft.source_url)}" target="_blank" rel="noopener">${icon('cook')} Recipe from ${esc(siteOf(draft.source_url))}</a>` : ''}
     ${draft.unread && draft.kind === 'food' ? `<div class="tip" role="note">${icon('idea')}<div class="grow">The website didn’t let the app read this recipe, so the ingredients below are the AI’s own version. For the original, copy the recipe’s text and paste that instead.</div></div>` : ''}
     ${ideaFields(draft)}
     ${fold('f-needs', draft.kind === 'food' ? 'cart' : 'bring', `${draft.kind === 'food' ? 'Ingredients' : 'What we need'}${needCount ? ` <span class="count">${needCount}</span>` : ''}`, `<div id="f-needs"></div>
@@ -1506,7 +1507,7 @@ function reviewIdeas(drafts) {
         <h3>${esc(d.title)}</h3>
         ${d.description ? `<p>${esc(d.description)}</p>` : ''}
         <div>${d.place ? `<span class="tag">${icon('pin')}${esc(d.place)}</span>` : ''}${d.stay_id ? `<span class="tag">${icon('home')}${esc(stay(d.stay_id)?.name)}</span>` : ''}${!hasDogs() ? '' : d.dogs === 'yes' ? `<span class="tag ok">${icon('dog')}dogs ok</span>` : d.dogs === 'no' ? `<span class="tag warn">${icon('nodog')}no dogs</span>` : ''}</div>
-        ${d.kind === 'food' && d.url ? `<a class="lnk" href="${esc(d.url)}" target="_blank" rel="noopener">${icon('cook')} ${d.recipe === 'similar' ? 'Similar' : 'Recipe'}: ${esc(siteOf(d.url))}</a>` : ''}
+        ${d.source_url ? `<a class="lnk" href="${esc(d.source_url)}" target="_blank" rel="noopener">${icon('cook')} Recipe: ${esc(siteOf(d.source_url))}</a>` : ''}
         ${d.details ? `<details class="idetails"><summary>${icon(d.kind === 'food' ? 'cook' : 'list')} ${d.kind === 'food' ? 'Recipe' : 'Details'}</summary><div class="dtext">${esc(d.details).replace(/\n/g, '<br>')}</div></details>` : ''}
         ${d.needs?.length ? `<p style="font-size:1rem;margin:0.5rem 0 0"><b>${d.kind === 'food' ? 'Ingredients' : 'What we need'}:</b> ${d.needs.map(n => esc(n.qty ? `${n.item} (${n.qty})` : n.item)).join(', ')}</p>` : ''}
         ${sim.length ? `<p class="card" style="background:var(--ember-soft);border:0;font-size:1rem">Already there: <b>${esc(sim[0].title)}</b></p>` : ''}

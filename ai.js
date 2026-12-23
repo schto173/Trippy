@@ -179,7 +179,7 @@ Turn the user's link content or note into ONE fully worked-out idea card, so nob
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
 "place":"the destination exactly as you would type it into Google Maps: name of the business, trailhead car park or sight, then town, e.g. 'Restaurant Adler, Hinterzarten'; no street numbers unless the link or note gave them; never coordinates; null if there is nowhere to go","stay":"exact name of the closest stay from the list, or null",
 "duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
-"dish_de":"for food only: the usual German name of the dish, e.g. Käsefondue; else null",
+"dish":"for food only: the common English name of the dish, e.g. cheese fondue; else null",
 "needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other","each":false}]}
 kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
 For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
@@ -215,7 +215,7 @@ export const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => 
 async function withRecipe(draft, dish, ctx, people) {
   if (draft.kind !== 'food' || draft.url) return draft;
   const r = await groundRecipe({ title: draft.title, dish, ctx, people });
-  return { ...draft, ...r, ...(r.recipe === 'similar' && { details: `${draft.details || ''}\n${OWN}`.trim() }) };
+  return { ...draft, ...r, ...(!r.source_url && { details: `${draft.details || ''}\n${OWN}`.trim() }) };
 }
 
 /** Turn a link and/or a free-text note into an idea draft. */
@@ -255,7 +255,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     dogs: ai.kind === 'food' ? 'unknown' : pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'), // dogs don't matter for a dish
     weather: ai.kind === 'food' ? 'any' : pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
     needs: cleanNeeds(ai.needs),
-  }, ai.dish_de, ctx, people);
+  }, ai.dish, ctx, people);
 }
 
 /** Suggest what an existing idea needs, skipping what is already listed for it. */
@@ -276,7 +276,7 @@ export async function brainstorm({ text, stays = [], ctx = '', people = groupSiz
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost).
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish_de":"for food: usual German name of the dish, else null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish":"for food: common English name of the dish, else null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
     text,
   );
   const out = [];
@@ -289,10 +289,10 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
       title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: placeName(i.place, i.title),
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
-      needs: cleanNeeds(i.needs), dish_de: i.dish_de,
+      needs: cleanNeeds(i.needs), dish: i.dish,
     });
   }
-  return Promise.all(out.map(({ dish_de, ...d }) => withRecipe(d, dish_de, ctx, people)));
+  return Promise.all(out.map(({ dish, ...d }) => withRecipe(d, dish, ctx, people)));
 }
 
 const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

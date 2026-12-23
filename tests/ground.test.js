@@ -1,22 +1,32 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { groundRecipe } from '../recipes.js';
+import { openDb } from '../db.js';
 const real = globalThis.fetch;
 afterEach(() => { globalThis.fetch = real; delete process.env.GLM_API_KEY; });
-const CHEF = 'https://www.chefkoch.de/rezepte/15/Chili.html', EMMI = 'https://emmi.example/chili';
-const ld = n => `<script type="application/ld+json">${JSON.stringify({ '@type': 'Recipe', name: n, recipeIngredient: ['500 g Hack', 'Bohnen'] })}</script>`;
-const web = ({ chefReadable = false, others = true, fits = true } = {}) => {
+const RTE = 'https://www.recipetineats.com/chili/', OTHER = 'https://other.example/chili';
+const ld = n => new Response(`<script type="application/ld+json">${JSON.stringify({ '@type': 'Recipe', name: n, recipeIngredient: ['500 g mince', 'beans'] })}</script>`, { headers: { 'content-type': 'text/html' } });
+const web = ({ rte = true, other = true, fits = true, emptyFirst = false } = {}) => {
   process.env.GLM_API_KEY = 'x';
-  globalThis.fetch = async (u, o) => {
+  let calls = 0;
+  globalThis.fetch = async u => {
     u = String(u);
-    if (u.endsWith('/web_search')) return Response.json({ search_result: [{ title: 'Pizza', link: 'https://pizza.example/' }, ...(others ? [{ title: 'Chili con Carne', link: `${EMMI}?srsltid=abc` }] : []), { title: 'Chili con Carne', link: CHEF }] });
+    if (u.endsWith('/web_search')) return Response.json({ search_result: emptyFirst && calls++ < 2 ? [] : [{ title: 'Pizza', link: 'https://pizza.example/' }, { title: 'Chili con Carne', link: `${OTHER}?srsltid=abc` }, { title: 'Chili con Carne', link: RTE }] });
     if (u.includes('/chat/completions')) return Response.json({ choices: [{ message: { content: JSON.stringify({ fits, details: '1. Cook', needs: [{ item: 'mince', qty: '500 g' }, { item: 'beans' }] }) } }] });
-    if (u === CHEF) return chefReadable ? new Response(ld('Chili'), { headers: { 'content-type': 'text/html' } }) : new Response('', { status: 403 });
-    if (u === EMMI) return new Response(ld('Chili'), { headers: { 'content-type': 'text/html' } });
+    if (u === RTE) return rte ? ld('Chili con carne') : new Response('', { status: 403 });
+    if (u === OTHER) return other ? ld('Chili con carne') : new Response('', { status: 403 });
     return assert.fail(u);
   };
 };
-test('Chefkoch wins if it can be read', async () => { web({ chefReadable: true }); const r = await groundRecipe({ title: 'Chili con carne' }); assert.deepEqual([r.url || CHEF, r.recipe, r.needs.length], [CHEF, 'read', 2]); });
-test('otherwise a readable site is used and named', async () => { web(); const r = await groundRecipe({ title: 'Chili con carne' }); assert.equal(r.recipe, 'read'); assert.match(r.details, /Recipe from emmi\.example$/); });
-test('nothing readable: a similar link, and never claimed as the source', async () => { web({ others: false }); assert.deepEqual(await groundRecipe({ title: 'Chili con carne' }), { url: CHEF, recipe: 'similar' }); });
-test('a page about something else is not used', async () => { web({ fits: false }); assert.equal((await groundRecipe({ title: 'Chili con carne' })).recipe, 'similar'); });
+const go = () => groundRecipe({ title: 'Chili con carne' });
+test('RecipeTin Eats first, also when another site ranks higher', async () => { web(); const r = await go(); assert.equal(r.source_url, RTE); assert.match(r.details, /Recipe from recipetineats\.com$/); });
+test('otherwise another readable site', async () => { web({ rte: false }); assert.equal((await go()).source_url, OTHER); });
+test('an empty search is tried again', async () => { web({ emptyFirst: true }); assert.equal((await go()).source_url, RTE); });
+test('nothing readable or not that dish: no made-up source', async () => { web({ rte: false, other: false }); assert.deepEqual(await go(), {}); web({ fits: false }); assert.deepEqual(await go(), {}); });
+test('own link and recipe source live side by side', () => {
+  const db = openDb();
+  const id = db.addIdea(db.join('Ann').id, { kind: 'food', title: 'Chili', source_url: RTE });
+  db.updateIdea(id, { url: 'https://www.chefkoch.de/rezepte/1/x.html' });
+  const i = db.state().ideas[0];
+  assert.deepEqual([i.source_url, i.url], [RTE, 'https://www.chefkoch.de/rezepte/1/x.html']);
+});

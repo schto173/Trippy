@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS bring (
   assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
 );`;
 
-const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
+const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'source_url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id', 'each'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
@@ -86,6 +86,9 @@ export function openDb(path = ':memory:') {
     db.exec('UPDATE ideas SET route_checked = NULL WHERE pin_exact = 1'); // routes read again, so their car park lands in the new field
   }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
+  if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'source_url')) {
+    db.exec("ALTER TABLE ideas ADD COLUMN source_url TEXT; UPDATE ideas SET source_url = url, url = NULL WHERE kind = 'food' AND url IS NOT NULL AND details LIKE '%Recipe from %'");
+  }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'each')) db.exec('ALTER TABLE bring ADD COLUMN each INTEGER DEFAULT 0');
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'team')) db.exec('ALTER TABLE members ADD COLUMN team INTEGER');
   // existing people chose their animal when they joined

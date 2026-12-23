@@ -51,7 +51,7 @@ Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and
 On the **Map** tab, anyone can add links to a stay (booking page, house rules). Airbnb links are read for the listing name; other links show the website.
 
 ### Recipes
-Type or dictate a dish and the app finds a real recipe (Z.ai web search), uses its ingredients and links it. Chefkoch comes first if it lets the server read the page, otherwise another recipe site is used. **Find a recipe** does the same for a dish that is already there.
+Type or dictate a dish and the app finds a real English recipe (Z.ai web search, RecipeTin Eats first), uses its ingredients in grams and links it. Anyone can add their own link next to it, e.g. from Chefkoch.
 
 ### Parking
 Optional per idea (**⋯ → Edit → Parking**: a name or a Google Maps link). When set, **Go**, **Navigate** and "go there" lead to the parking. Komoot routes fill it in by themselves.

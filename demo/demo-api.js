@@ -396,7 +396,7 @@
     ['POST', /^\/api\/ai\/idea$/, async (b) => { await wait(900); return fakeIdea(b); }],
     ['POST', /^\/api\/ai\/brainstorm$/, async (b) => { await wait(1100); return { ideas: fakeBrainstorm(b) }; }],
     ['POST', /^\/api\/ai\/bring-from-plan$/, async () => { await wait(1000); return { items: fakeBringFromPlan() }; }],
-    ['POST', /^\/api\/ai\/recipe\/(\d+)$/, async () => { await wait(900); return { url: 'https://www.chefkoch.de/', recipe: 'similar' }; }],
+    ['POST', /^\/api\/ai\/recipe\/(\d+)$/, async () => { await wait(900); return { source_url: 'https://www.recipetineats.com/', details: 'Serves 4 · about 30 min\n1. (The preview has no real recipe search.)', needs: [{ item: 'Raclette cheese', qty: '800 g', category: 'food' }, { item: 'Small potatoes', qty: '1 kg', category: 'food' }] }; }],
     ['POST', /^\/api\/ai\/command$/, async (b) => { await wait(600); return fakeCommand(b); }],
     ['POST', /^\/api\/ai\/shopping$/, async (b) => { await wait(800); return { items: fakeShopping(b) }; }],
     ['POST', /^\/api\/ai\/bring$/, async (b) => { await wait(700); return { items: fakeBring(b) }; }],
