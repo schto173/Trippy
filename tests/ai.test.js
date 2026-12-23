@@ -45,15 +45,15 @@ test('bringFromPlan skips items already on the list and links the source', async
   const restore = mockGlm({ items: [
     { item: 'Sledges', qty: '2', category: 'gear', for: '#5' },
     { item: 'raclette cheese!', category: 'food', for: '#6' },
-    { item: 'Dog towels', category: 'dogs', for: '#5' },
-    { item: 'Dog Towels', category: 'dogs', for: '#5' },
+    { item: 'Thermos', category: 'gear', for: '#5' },
+    { item: 'thermos!', category: 'gear', for: '#5' },
   ] });
   try {
     const items = await bringFromPlan({
       schedule: [{ id: 5, kind: 'activity', title: 'Sledging' }, { id: 6, kind: 'meal', title: 'Raclette' }, { id: 7, kind: 'downtime', title: 'Nap' }],
       bring: [{ item: 'Raclette cheese' }],
     });
-    assert.deepEqual(items.map(i => [i.item, i.note]), [['Sledges', 'for Sledging'], ['Dog towels', 'for Sledging']]);
+    assert.deepEqual(items.map(i => [i.item, i.note]), [['Sledges', 'for Sledging'], ['Thermos', 'for Sledging']]);
   } finally { restore(); }
 });
 
@@ -86,10 +86,10 @@ test('extractIdea returns cleaned needs', async () => {
 
 test('suggestNeeds skips items already listed for the idea', async () => {
   const { suggestNeeds } = await import('../ai.js');
-  const restore = mockGlm({ needs: [{ item: 'Sledges' }, { item: 'Dog towels', category: 'dogs' }] });
+  const restore = mockGlm({ needs: [{ item: 'Sledges' }, { item: 'Thermos' }] });
   try {
     const n = await suggestNeeds({ idea: { kind: 'activity', title: 'Sledging' }, existing: [{ item: 'sledges' }] });
-    assert.deepEqual(n.map(x => x.item), ['Dog towels']);
+    assert.deepEqual(n.map(x => x.item), ['Thermos']);
   } finally { restore(); }
 });
 
@@ -176,5 +176,15 @@ test('parseSetup cleans dates, sorts stays and counts people', async () => {
     assert.equal(d.group_size, 3);
     assert.deepEqual(d.stays.map(s => [s.name, s.start_date]), [['B', '2027-01-05'], ['A', null]].sort((a, b) => String(a[1]).localeCompare(String(b[1]))));
     assert.deepEqual(d.missing, ['exact address of A']);
+  } finally { restore(); }
+});
+
+test('obvious things never end up on the list', async () => {
+  const items = ['Dog leash', 'Water bowl', 'Warm jackets', 'Phone charger', 'Sledges', 'Kidney beans', 'Salad bowl', 'Glühwein'];
+  const { suggestNeeds } = await import('../ai.js');
+  const restore = mockGlm({ needs: [...items.map(item => ({ item, category: 'gear' })), { item: 'Blanket', category: 'dogs' }] });
+  try {
+    const got = await suggestNeeds({ idea: { kind: 'activity', title: 'Walk' } });
+    assert.deepEqual(got.map(n => n.item), ['Sledges', 'Kidney beans', 'Salad bowl', 'Glühwein']);
   } finally { restore(); }
 });

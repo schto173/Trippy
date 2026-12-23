@@ -503,14 +503,14 @@ function ideaCard(i, n, isScheduled) {
     <article class="card idea ${i.archived ? 'archived' : ''} ${top && n === 0 ? 'best' : ''}">
       ${top ? `<div class="rank">${icon(n === 0 ? 'crown' : 'star')}${['Top pick', 'Runner-up', 'Third place'][n]}</div>` : ''}
       <div class="row" style="align-items:flex-start">
-        <div class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}" title="${k.label}">${icon(k.icon)}</div>
+        ${hasPhoto(i) ? photoBlock(i) : `<div class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}" title="${k.label}">${icon(k.icon)}</div>`}
         <div class="grow">
           <h3>${esc(i.title)}</h3>
           <div class="muted">${i.stay_id ? esc(stay(i.stay_id)?.name || '') : 'Any stay'} · by ${face(i.created_by)}${isScheduled ? ' · in the plan' : ''}</div>
         </div>
         <div class="score" aria-label="${i.score} points">${i.score}<small>points</small></div>
       </div>
-      ${photoBlock(i)}
+      ${hasPhoto(i) ? '' : photoBlock(i)}
       ${i.description ? `<p style="margin:0.5rem 0 0.25rem">${esc(i.description)}</p>` : ''}
       <div>${tags}${i.kind === 'food' || !hasDogs() ? '' : dogTag}</div>
       ${i.details ? `<details class="idetails" ${easy ? 'open' : ''}><summary>${icon(i.kind === 'food' ? 'cook' : 'list')} ${i.kind === 'food' ? 'Recipe' : 'Details'}</summary>
@@ -580,17 +580,28 @@ function routeForm(i) {
   });
 }
 
-/** The idea's photo; 'none' means nothing fitted or it was removed. */
+/** Photos are opt-in and small; tap for the big picture and who took it. */
+const hasPhoto = i => /^https:\/\//.test(i?.image_url || '');
 function photoBlock(i) {
-  if (!/^https:\/\//.test(i?.image_url || '')) return '';
-  return `<figure class="photo"><img src="${esc(i.image_url)}" alt="Photo: ${esc(i.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.hidden=true">
-    ${i.image_credit ? `<figcaption>${i.image_page ? `<a href="${esc(i.image_page)}" target="_blank" rel="noopener">${esc(i.image_credit)}</a>` : esc(i.image_credit)}</figcaption>` : ''}</figure>`;
+  if (i?.image_url === 'wanted') return `<div class="muted">${icon('sparkle')} Looking for a photo…</div>`;
+  if (i?.image_url === 'none') return '<div class="muted">No good photo found</div>';
+  if (!hasPhoto(i)) return '';
+  return `<button class="thumb" data-photo="${i.id}" aria-label="Show the photo of ${esc(i.title)}"><img src="${esc(i.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.hidden=true"></button>`;
+}
+
+function photoSheet(i) {
+  sheet(`<h2>${esc(i.title)}</h2>
+    <img class="bigphoto" src="${esc(i.image_url)}" alt="Photo: ${esc(i.title)}" referrerpolicy="no-referrer">
+    ${i.image_credit ? `<p class="muted">${i.image_page ? `<a href="${esc(i.image_page)}" target="_blank" rel="noopener">${esc(i.image_credit)}</a>` : esc(i.image_credit)}</p>` : ''}
+    <button class="btn ghost block" data-close>Close</button>`);
 }
 
 function needsBlock(i) {
   const needs = S.bring.filter(b => b.idea_id === i.id);
   const covered = needs.filter(b => b.assignee_id != null).length;
   const open = needs.filter(b => b.assignee_id == null).length;
+  // most things need nothing: no box then, just a quiet way to add something
+  if (!needs.length) return `<button class="need add quiet" data-needs-edit="${i.id}" aria-label="Add something to bring for ${esc(i.title)}">${icon('add')} Something to bring</button>`;
   if (i.kind === 'food' && needs.length > 4) {
     const buyers = [...new Set(needs.map(b => b.assignee_id).filter(Boolean))];
     return `<div class="needs">
@@ -610,7 +621,7 @@ function needsBlock(i) {
         return `<button class="need ${who ? 'taken' : ''} ${mineB ? 'mine' : ''}" data-need="${b.id}" aria-label="${esc(b.item)}: ${who ? `${esc(who.name)} brings it${mineB ? ', tap to give back' : ''}` : 'nobody yet, tap to bring it'}">
           <span class="who">${who ? who.emoji : icon('hand')}</span>${esc(b.item)}${b.qty ? ` <small>${esc(b.qty)}</small>` : ''}</button>`;
       }).join('')}
-      <button class="need add" data-needs-edit="${i.id}" aria-label="Add or change what ${esc(i.title)} needs">${icon('add')} ${needs.length ? 'Add' : 'Add what we need'}</button>
+      <button class="need add" data-needs-edit="${i.id}" aria-label="Add or change what ${esc(i.title)} needs">${icon('add')} Add</button>
     </div>
   </div>`;
 }
@@ -1119,7 +1130,7 @@ const ideaFields = draft => `
       <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
     </div>
     <div class="nofood"><label for="f-place">Place (name as on Google Maps)</label><input id="f-place" value="${esc(isCoords(draft.place) ? draft.title : draft.place)}" placeholder="Restaurant Adler, Hinterzarten"></div>
-    ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(draft.image_url === 'none' ? '' : draft.image_url)}" placeholder="found automatically">` : ''}
+    ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(hasPhoto(draft) ? draft.image_url : '')}" placeholder="optional">` : ''}
     <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
     <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>`;
 
@@ -1658,6 +1669,10 @@ document.addEventListener('click', async e => {
     const firstDay = (i.stay_id && days.find(x => stayForDay(x)?.id === i.stay_id)) || ui.day || days[0];
     return scheduleForm({ date: firstDay, slot: i.kind === 'activity' ? 'afternoon' : 'dinner', kind: i.kind === 'activity' ? 'activity' : 'meal', title: i.title, idea_id: i.id, participants: [] });
   }
+  if (d.photo) {
+    const i = S.ideas.find(x => x.id === Number(d.photo));
+    return i && photoSheet(i);
+  }
   if (d.route || d.routeAdd) {
     const i = S.ideas.find(x => x.id === Number(d.route || d.routeAdd));
     return i && routeSheet(i);
@@ -1666,7 +1681,8 @@ document.addEventListener('click', async e => {
     const i = S.ideas.find(x => x.id === Number(d.ideaMenu));
     return menu(i.title, [
       { label: `${icon('edit')} Edit`, run: () => ideaForm(i, { title: 'Edit idea', saveLabel: 'Save' }), keep: true },
-      ...(/^https:/.test(i.image_url || '') ? [{ label: `${icon('x')} Remove photo`, run: () => act(() => api('PATCH', `/api/ideas/${i.id}`, { image_url: '' }), 'Photo removed') }] : []),
+      ...(hasPhoto(i) ? [{ label: `${icon('x')} Remove photo`, run: () => act(() => api('PATCH', `/api/ideas/${i.id}`, { image_url: '' }), 'Photo removed') }]
+        : S.ai && !DEMO ? [{ label: `${icon('sparkle')} Find a photo`, run: () => act(() => api('POST', `/api/ideas/${i.id}/photo`), 'Looking for one') }] : []),
       { label: `${icon('archive')} ${i.archived ? 'Bring back' : 'Archive (not this time)'}`, run: () => act(() => api('POST', `/api/ideas/${i.id}/archive`, { archived: !i.archived })) },
       { label: `${icon('trash')} Delete`, cls: 'danger', run: async () => (await ask('Delete this idea for everyone?')) && act(() => api('DELETE', `/api/ideas/${i.id}`), 'Deleted') },
     ]);

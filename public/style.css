@@ -364,7 +364,7 @@ body:has(.setup) { padding-bottom: 0; }
 iframe.komoot { width: 100%; height: min(62vh, 34rem); border: 0; border-radius: 0.75rem; margin-bottom: 0.75rem; background: #fff; }
 a.navbtn + a.navbtn { margin-top: 0.5rem; }
 
-figure.photo { margin: 0.6rem 0 0.3rem; }
-figure.photo img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 0.75rem; background: var(--snow); }
-figure.photo figcaption { font-size: 0.7rem; opacity: 0.7; text-align: right; margin-top: 0.15rem; }
-figure.photo figcaption a { color: inherit; }
+button.thumb { flex: none; width: 3.2rem; height: 3.2rem; padding: 0; margin: 0; border: 0; border-radius: 0.6rem; overflow: hidden; background: var(--snow); }
+button.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+img.bigphoto { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 0.75rem; }
+button.need.quiet { margin-top: 0.4rem; border: 0; padding-left: 0; background: none; opacity: 0.75; }

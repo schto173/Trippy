@@ -1,4 +1,4 @@
-// One photo per idea: GLM writes the search words, we collect candidates (the linked page's preview
+// A photo for an idea, when someone asks for one: GLM writes the search words, we collect candidates (the linked page's preview
 // picture + Wikimedia Commons), GLM's vision model looks at them and picks the best, or none.
 import { aiEnabled, distanceKm, fetchPage, glmJson } from './ai.js';
 import { placeOf } from './public/places.js';
@@ -112,7 +112,7 @@ export async function findPhoto(idea, { search = searchCommons } = {}) {
 export function photoQueue(db, onChange, find = findPhoto) {
   const failed = new Map(); // idea -> when to try again
   let running = false;
-  const next = () => db.state().ideas.find(i => !i.archived && i.image_url == null && !(failed.get(`${i.id} ${i.title}`) > Date.now()));
+  const next = () => db.state().ideas.find(i => !i.archived && i.image_url === 'wanted' && !(failed.get(`${i.id} ${i.title}`) > Date.now()));
   return async function run() {
     if (running || (find === findPhoto && !aiEnabled())) return;
     running = true;
@@ -122,7 +122,7 @@ export function photoQueue(db, onChange, find = findPhoto) {
           const photo = await find(idea);
           const now = db.state().ideas.find(i => i.id === idea.id);
           // skip if the idea was deleted, renamed or given a photo while we were searching
-          if (!now || now.image_url != null || now.title !== idea.title) continue;
+          if (!now || now.image_url !== 'wanted' || now.title !== idea.title) continue;
           db.setPhoto(idea.id, photo);
           onChange();
         } catch (e) {

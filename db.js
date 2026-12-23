@@ -68,6 +68,11 @@ export function openDb(path = ':memory:') {
   for (const i of db.prepare('SELECT id, url FROM ideas WHERE url IS NOT NULL AND route_url IS NULL').all()) {
     if (komootRoute(i.url)) db.prepare('UPDATE ideas SET route_url = ?, url = NULL WHERE id = ?').run(komootRoute(i.url).url, i.id);
   }
+  // photos are opt-in now: drop the ones that were added by themselves (own pasted links stay)
+  if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('photos_optin')) {
+    db.exec("UPDATE ideas SET image_url = NULL, image_page = NULL, image_credit = NULL WHERE image_credit IS NOT NULL OR image_url = 'none'");
+    db.prepare("INSERT INTO settings (key, value) VALUES ('photos_optin', '1')").run();
+  }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -144,7 +149,7 @@ export function openDb(path = ':memory:') {
       const changes = routeFromLink(pick({ ...data, archived: undefined }, IDEA_FIELDS));
       if (changes.place !== undefined && (changes.place || '') !== (old.place || '')) changes.pin_exact = null;
       const typed = data.image_url === undefined ? undefined : String(data.image_url || '').trim();
-      const shown = old.image_url && old.image_url !== 'none' ? old.image_url : '';
+      const shown = /^https?:/.test(old.image_url || '') ? old.image_url : '';
       if (typed !== undefined && typed !== shown) {
         // the group pasted their own photo, or removed it
         Object.assign(changes, { image_url: typed || 'none', image_page: null, image_credit: null });
@@ -159,6 +164,7 @@ export function openDb(path = ':memory:') {
       if (!old || old.route_url !== routeUrl) return;
       update('ideas', id, { route_checked: start?.retry ? null : routeUrl, ...(start && { lat: start.lat, lng: start.lng, place: start.place, pin_exact: 1, duration: old.duration || start.duration }) });
     },
+    requestPhoto: id => update('ideas', id, { image_url: 'wanted', image_page: null, image_credit: null }),
     /** Result of the photo search; null means nothing fitted. */
     setPhoto: (id, p) => update('ideas', id, { image_url: p?.url || 'none', image_page: p?.page || null, image_credit: p?.credit || null }),
     archiveIdea: (id, archived = true) => db.prepare('UPDATE ideas SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id),

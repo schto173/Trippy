@@ -184,7 +184,7 @@ Turn the user's link content or note into ONE fully worked-out idea card, so nob
 "needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other"}]}
 kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
 For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
-For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets${hasDogs(ctx) ? ', what to watch out for with the dogs' : ''}). needs = 0-6 shared things the group must bring for it (gear${hasDogs(ctx) ? ', dog stuff' : ''}), not personal clothing everyone packs anyway.
+For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets${hasDogs(ctx) ? ', what to watch out for with the dogs' : ''}). needs = at most 4 special shared things that would really be missed (e.g. sledges, board game, raclette grill); usually an empty list. ${NOT_OBVIOUS}
 For a restaurant: details = what to order and whether to book; needs usually empty.
 ${hasDogs(ctx) ? 'Only say dogs "yes"/"no" if the source says so or it is obvious (forest walk = yes, most thermal spas = no).' : 'The group has no dogs: always dogs "unknown".'} Skip what every holiday rental has.`;
 
@@ -200,7 +200,12 @@ export function tidyDetails(text) {
   return t.replace(/^(Serves[^\n]*?)\.\s*\n/, '$1\n');
 }
 
-const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item).slice(0, 15).map(n => ({
+const NOT_OBVIOUS = 'Never list obvious things people take anyway: clothes, shoes, phones, chargers, water bottles, or anything for the dogs (leashes, bowls, food, poop bags, towels).';
+/** The model lists them anyway now and then, so drop them here too. */
+const isObvious = n => n.category === 'dogs'
+  || /\b(leash(es)?|poo(p)? ?bags?|dog (bowls?|food|treats?|towels?)|water bowls?|phones?|chargers?|water bottles?|(warm |winter )?(clothes|clothing|layers|jackets?|coats?|boots|shoes|socks|gloves|hats?))\b/i.test(String(n.item));
+
+const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item && !isObvious(n)).slice(0, 15).map(n => ({
   item: (s => s[0].toUpperCase() + s.slice(1))(String(n.item).trim().slice(0, 80)), qty: n.qty ? String(n.qty).slice(0, 40) : null,
   category: ['food', 'gear', 'dogs', 'other'].includes(n.category) ? n.category : 'other',
 }));
@@ -240,7 +245,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
 /** Suggest what an existing idea needs, skipping what is already listed for it. */
 export async function suggestNeeds({ idea, existing = [], ctx = '', people = groupSize(ctx) }) {
   const ai = await glmJson(
-    `${ctx}\n\nFor a dish: every ingredient of a proper recipe for ${people} people with amounts (max 15; skip salt, pepper, oil, water). For an activity: shared gear${hasDogs(ctx) ? ' and dog stuff' : ''}, not personal clothing everyone packs anyway (max 6). Skip what every rental has.
+    `${ctx}\n\nFor a dish: every ingredient of a proper recipe for ${people} people with amounts (max 15; skip salt, pepper, oil, water). For an activity: only special shared things that would really be missed (max 4, often none). ${NOT_OBVIOUS} Skip what every rental has.
 Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}`,
     `${idea.kind}: ${idea.title}\n${idea.description || ''}\n${idea.details || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
   );
@@ -286,7 +291,7 @@ export async function bringFromPlan({ schedule = [], ideas = [], bring = [], ctx
   });
   const ai = await glmJson(
     `${ctx}\n
-For each planned item, list what the group must bring or buy (gear, ${hasDogs(ctx) ? 'dog stuff, ' : ''}ingredients for cooking meals). Restaurants need nothing.
+For each planned item, list what the group must bring or buy (ingredients for cooking meals, plus only special gear that would really be missed). Restaurants need nothing. ${NOT_OBVIOUS}
 Skip things every rental has (plates, pots, salt, towels). Max 25 items total, merge duplicates.
 Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","for":"#id of the planned item"}]}`,
     `Already on the list: ${bring.map(b => b.item).join(', ') || 'nothing'}\nPlanned:\n${lines.join('\n')}`,
@@ -294,7 +299,7 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
   const have = new Set(bring.map(b => norm(b.item)));
   const out = [];
   for (const i of ai.items || []) {
-    if (!i?.item || have.has(norm(i.item))) continue;
+    if (!i?.item || isObvious(i) || have.has(norm(i.item))) continue;
     have.add(norm(i.item));
     const src = planned.find(s => `#${s.id}` === String(i.for).trim() || s.id === Number(String(i.for).replace('#', '')));
     out.push({

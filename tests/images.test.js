@@ -7,11 +7,12 @@ const setup = () => {
   const db = openDb();
   const me = db.join('Alex');
   const id = db.addIdea(me.id, { title: 'Titisee walk' });
+  db.requestPhoto(id);
   return { db, id, idea: () => db.state().ideas.find(i => i.id === id) };
 };
 const photo = { url: 'https://x/p.jpg', page: 'https://x', credit: 'someone' };
 
-test('every idea gets one photo, searched once', async () => {
+test('a requested photo is searched once', async () => {
   const { db, idea } = setup();
   let calls = 0, changes = 0;
   const run = photoQueue(db, () => changes++, async () => (calls++, photo));
@@ -29,7 +30,7 @@ test('no fitting photo is remembered, a failure is not looped on', async () => {
   let calls = 0;
   await photoQueue(b.db, () => {}, async () => { calls++; throw new Error('down'); })();
   assert.equal(calls, 1);
-  assert.equal(b.idea().image_url, null);
+  assert.equal(b.idea().image_url, 'wanted');
 });
 
 test('renaming searches again; removing or pasting a photo sticks', async () => {
@@ -69,4 +70,12 @@ test('photos taken far from the idea are never shown to the model', async t => {
   const best = await findPhoto({ kind: 'activity', title: 'Lac Blanc', lat: 48.13, lng: 7.09 }, { search });
   assert.equal(best.url, 'https://a/vosges.jpg');
   assert.deepEqual(seen, ['Photo 1 (file name: Vosges):']);
+});
+
+test('nothing is searched unless someone asked', async () => {
+  const db = openDb();
+  db.addIdea(db.join('Alex').id, { title: 'Walk' });
+  let calls = 0;
+  await photoQueue(db, () => {}, async () => { calls++; return null; })();
+  assert.equal(calls, 0);
 });

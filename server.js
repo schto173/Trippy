@@ -124,6 +124,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.delete('/api/ideas/:id', wrap(req => { db.deleteIdea(id(req)); }));
   app.post('/api/ideas/:id/vote', wrap(req => { db.vote(id(req), req.me.id, req.body.value); }));
   app.post('/api/ideas/:id/star', wrap(req => { db.star(id(req), req.me.id); }));
+  app.post('/api/ideas/:id/photo', wrap(req => { db.requestPhoto(id(req)); }));
   app.post('/api/ideas/:id/archive', wrap(req => { db.archiveIdea(id(req), req.body.archived !== false); }));
 
   // Schedule
