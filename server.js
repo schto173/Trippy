@@ -1,3 +1,4 @@
+import { groundRecipe } from './recipes.js';
 import { geocode, locate, repairPins } from './locate.js';
 import { describeLink } from './staylinks.js';
 import crypto from 'node:crypto';
@@ -237,6 +238,12 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     const idea = s.ideas.find(i => i.id === id(req));
     if (!idea) throw Object.assign(new Error('Idea not found'), { status: 404 });
     return { needs: await ai.suggestNeeds({ idea, existing: s.bring.filter(b => b.idea_id === idea.id), ctx: ai.tripContext(s) }) };
+  }));
+  app.post('/api/ai/recipe/:id', wrap(async req => {
+    const s = db.state(), idea = s.ideas.find(i => i.id === id(req));
+    if (!idea) throw Object.assign(new Error('Idea not found'), { status: 404 });
+    const ctx = ai.tripContext(s);
+    return groundRecipe({ title: idea.title, dish: String(req.body?.dish || idea.title).slice(0, 60), ctx, people: ai.groupSize(ctx) });
   }));
   app.post('/api/ai/command', wrap(async req => {
     const text = String(req.body?.text || '').trim();

@@ -1,6 +1,7 @@
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
 import { tryLocate } from './locate.js';
+import { groundRecipe, OWN } from './recipes.js';
 // AI helpers: link fetching, GLM calls (OpenAI-compatible), geocoding.
 const GLM_BASE_URL = (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '');
 const GLM_MODEL = process.env.GLM_MODEL || 'glm-5.3';
@@ -168,7 +169,7 @@ export function tripContext({ trip = {}, stays = [], members = [] } = {}) {
     'Unless the notes say otherwise, assume their accommodation has a normal kitchen.',
   ].filter(Boolean).join('\n');
 }
-const groupSize = ctx => Number(String(ctx || '').match(/Group: (\d+)/)?.[1]) || 4;
+export const groupSize = ctx => Number(String(ctx || '').match(/Group: (\d+)/)?.[1]) || 4;
 const hasDogs = ctx => !/\nNo dogs\./.test(`\n${ctx || ''}`);
 
 const ideaSystem = (ctx, people = groupSize(ctx)) => `You help this group plan their trip:
@@ -178,6 +179,7 @@ Turn the user's link content or note into ONE fully worked-out idea card, so nob
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
 "place":"the destination exactly as you would type it into Google Maps: name of the business, trailhead car park or sight, then town, e.g. 'Restaurant Adler, Hinterzarten'; no street numbers unless the link or note gave them; never coordinates; null if there is nowhere to go","stay":"exact name of the closest stay from the list, or null",
 "duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
+"dish_de":"for food only: the usual German name of the dish, e.g. Käsefondue; else null",
 "needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other","each":false}]}
 kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
 For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
@@ -203,11 +205,18 @@ const isObvious = n => n.category === 'dogs'
   || /\b(leash(es)?|poo(p)? ?bags?|dog (bowls?|food|treats?|towels?)|water bowls?|phones?|chargers?|water bottles?|(warm |winter )?(clothes|clothing|layers|jackets?|coats?|socks|gloves|hats?))\b/i.test(String(n.item))
   || (!n.each && /\b(boots|shoes)\b/i.test(String(n.item))); // footwear only as a "bring your own"
 
-const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item && !isObvious(n)).slice(0, 15).map(n => ({
+export const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item && !isObvious(n)).slice(0, 15).map(n => ({
   item: (s => s[0].toUpperCase() + s.slice(1))(String(n.item).trim().slice(0, 80)), qty: n.qty ? String(n.qty).slice(0, 40) : null,
   category: ['food', 'gear', 'dogs', 'other'].includes(n.category) ? n.category : 'other',
   ...(n.each === true && { each: true }),
 }));
+
+/** Dishes get a real recipe with a link, unless the user already gave one. */
+async function withRecipe(draft, dish, ctx, people) {
+  if (draft.kind !== 'food' || draft.url) return draft;
+  const r = await groundRecipe({ title: draft.title, dish, ctx, people });
+  return { ...draft, ...r, ...(r.recipe === 'similar' && { details: `${draft.details || ''}\n${OWN}`.trim() }) };
+}
 
 /** Turn a link and/or a free-text note into an idea draft. */
 export async function extractIdea({ url, text, stays = [], ctx = '', people = groupSize(ctx) }) {
@@ -228,7 +237,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
   }
   const stay = stays.find(s => s.name.toLowerCase() === String(ai.stay || '').toLowerCase()) || nearestStay(coords, stays);
   const pickEnum = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
-  return {
+  return withRecipe({
     kind: pickEnum(ai.kind, ['activity', 'restaurant', 'food'], 'activity'),
     title: String(ai.title || page?.title || text || 'New idea').slice(0, 80),
     description: ai.description || page?.description || '',
@@ -246,7 +255,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     dogs: ai.kind === 'food' ? 'unknown' : pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'), // dogs don't matter for a dish
     weather: ai.kind === 'food' ? 'any' : pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
     needs: cleanNeeds(ai.needs),
-  };
+  }, ai.dish_de, ctx, people);
 }
 
 /** Suggest what an existing idea needs, skipping what is already listed for it. */
@@ -267,7 +276,7 @@ export async function brainstorm({ text, stays = [], ctx = '', people = groupSiz
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost).
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish_de":"for food: usual German name of the dish, else null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
     text,
   );
   const out = [];
@@ -280,10 +289,10 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
       title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: placeName(i.place, i.title),
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
-      needs: cleanNeeds(i.needs),
+      needs: cleanNeeds(i.needs), dish_de: i.dish_de,
     });
   }
-  return out;
+  return Promise.all(out.map(({ dish_de, ...d }) => withRecipe(d, dish_de, ctx, people)));
 }
 
 const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

@@ -8,3 +8,4 @@ export const dishName = title => {
 };
 export const chefkochSearch = dish => `https://www.chefkoch.de/rs/s0/${encodeURIComponent(dishName(dish))}/Rezepte.html`;
 export const isChefkoch = url => /^https?:\/\/(www\.|m\.|mobile\.)?chefkoch\.de\//i.test(String(url || ''));
+export const siteOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'website'; } };
