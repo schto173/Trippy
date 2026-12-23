@@ -39,7 +39,7 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 Every idea gets one photo on its own: the linked page's preview picture or one from Wikimedia Commons, chosen by GLM's vision model. Remove it in the idea menu, or paste your own link under **Edit → Photo link**. `PHOTOS=off` disables it.
 
 ### Komoot
-Hikes get **Find on Komoot** and **Add route link**. Paste a tour link from Komoot (Share → copy link) and the route map shows in the app, with a button to open it in Komoot. Private tours need the share link. Komoot has no public API, so routes are not imported or searched by the app.
+Hikes get **Find on Komoot** and **Add route link**. Paste a tour link from Komoot (Share → copy link) and the route map shows in the app, with a button to open it in Komoot. Private tours need the share link. The start of the walk and the nearest car park (OpenStreetMap) are filled in by themselves, so **Navigate** takes you there. Komoot has no public API, so routes are not imported or searched by the app.
 
 ## Deploy (Docker + Traefik)
 

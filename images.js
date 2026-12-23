@@ -74,9 +74,10 @@ const farAway = (idea, c) => idea.kind !== 'food' && idea.lat != null && c.lat !
 /** Returns {url, page, credit} or null when nothing fits. Throws when a service is unreachable. */
 export async function findPhoto(idea, { search = searchCommons } = {}) {
   const found = [];
-  if (idea.url) {
-    const page = await fetchPage(idea.url);
-    if (/^https:\/\//.test(page.image || '')) found.push({ url: page.image, page: idea.url, credit: `from ${new URL(idea.url).hostname.replace(/^www\./, '')}` });
+  const link = idea.url || idea.route_url;
+  if (link) {
+    const page = await fetchPage(link);
+    if (/^https:\/\//.test(page.image || '')) found.push({ url: page.image, page: link, credit: `from ${new URL(link).hostname.replace(/^www\./, '')}` });
   }
   const { queries = [] } = await glmJson(
     'You search Wikimedia Commons for a photo. Its search needs few words and every word must match. Give 3 queries of 1-3 words, from specific to general: the place by name, then its town, or for a dish or activity its common English name.\nReply with JSON only: {"queries":["...","...","..."]}',

@@ -1,6 +1,6 @@
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
-import { isCoords, placeOf, navUrl, mapUrl as gmaps } from './places.js';
+import { isCoords, placeOf, navName, navUrl, mapUrl as gmaps } from './places.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -518,7 +518,7 @@ function ideaCard(i, n, isScheduled) {
         <button class="btn small light" data-say-details="${i.id}">${icon('speak')} Read ${i.kind === 'food' ? 'the recipe' : 'aloud'}</button></details>` : ''}
       ${needsBlock(i)}
       <div class="row wrap" style="margin-top:0.35rem;font-size:0.9rem">
-        ${i.place || i.lat != null ? `<a href="${gmaps(i.lat, i.lng, placeOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
+        ${i.place || i.lat != null ? `<a href="${gmaps(i.lat, i.lng, navName(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
         ${i.url && i.url !== i.route_url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Link</a>` : ''}
       </div>
       ${routeBlock(i)}
@@ -877,7 +877,7 @@ function planItem(x) {
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
     ${where || idea?.route_url ? `<div class="row" style="margin-top:0.4rem">
       ${routeLink(idea, 'btn small light', 'Komoot')}
-      ${where ? `<a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, placeOf(idea))}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
+      ${where ? `<a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, navName(idea))}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -982,7 +982,7 @@ function renderToday(view) {
   const goBtn = x => {
     const i = idea(x);
     if (!i || (i.lat == null && !i.place)) return '';
-    return `<a class="btn ember navbtn" href="${navUrl(i.lat, i.lng, placeOf(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(placeOf(i) || i.title)}</a>`;
+    return `<a class="btn ember navbtn" href="${navUrl(i.lat, i.lng, navName(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(placeOf(i) || i.title)}</a>`;
   };
   const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
   view.innerHTML = `
@@ -1060,7 +1060,7 @@ function mountMap(items, el = 'map') {
   for (const i of S.ideas) if (i.lat != null && !i.archived) {
     const hot = todayIds.has(i.id);
     L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
-      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng, placeOf(i))}" target="_blank">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
+      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng, navName(i))}" target="_blank">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
     if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
   }
   const fit = () => pts.length && map.fitBounds(pts, { padding: [40, 40], maxZoom: 13 });
@@ -1556,7 +1556,7 @@ async function runAction(a) {
       const x = a.schedule_id ? sch(a.schedule_id) : null;
       const i = idea(a.idea_id || x?.idea_id);
       const st = a.stay_id ? stay(a.stay_id) : null;
-      const p = i?.lat != null || i?.place ? { lat: i.lat, lng: i.lng, q: placeOf(i), name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, q: st.address, name: st.name } : null;
+      const p = i?.lat != null || i?.place ? { lat: i.lat, lng: i.lng, q: navName(i), name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, q: st.address, name: st.name } : null;
       return p ? { nav: p } : { say: 'I have no place for that.' };
     }
     case 'show': if (MODE_TABS[mode()].some(t => t[0] === a.tab)) ui.tab = a.tab; if (a.date) ui.day = a.date; return;

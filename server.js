@@ -6,10 +6,11 @@ import { openDb } from './db.js';
 import * as ai from './ai.js';
 import { tripWeather } from './weather.js';
 import { photoQueue } from './images.js';
+import { startQueue } from './routes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false } = {}) {
+export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false } = {}) {
   const app = express();
   app.use(express.json({ limit: '200kb' }));
 
@@ -51,7 +52,9 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     } catch (e) { console.warn('plan check skipped:', e.message); }
   };
   const findPhotos = photos ? photoQueue(db, () => notify()) : () => {};
-  findPhotos(); // ideas that don't have one yet
+  const findStarts = routes ? startQueue(db, () => notify()) : () => {};
+  const background = () => { findStarts(); findPhotos(); };
+  background(); // whatever is still missing
   const notify = () => {
     ping();
     if (ai.aiEnabled()) { clearTimeout(tipsTimer); tipsTimer = setTimeout(checkPlan, tipsDelay); }
@@ -72,7 +75,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     const me = db.memberByToken(req.get('x-token'));
     if (!me) return res.status(401).json({ error: 'Please join again' });
     req.me = me;
-    if (req.method !== 'GET' && !req.path.startsWith('/ai/') && req.path !== '/geocode') res.on('finish', () => { if (res.statusCode < 400) { notify(); findPhotos(); } });
+    if (req.method !== 'GET' && !req.path.startsWith('/ai/') && req.path !== '/geocode') res.on('finish', () => { if (res.statusCode < 400) { notify(); background(); } });
     next();
   });
 
@@ -102,7 +105,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     if (starter && ai.aiEnabled()) {
       const st = db.state();
       ai.starterIdeas({ stays: st.stays, ctx: ai.tripContext(st) })
-        .then(ideas => { for (const i of ideas) db.addIdea(req.me.id, i); notify(); findPhotos(); })
+        .then(ideas => { for (const i of ideas) db.addIdea(req.me.id, i); notify(); background(); })
         .catch(e => console.warn('starter ideas skipped:', e.message));
     }
   }));
@@ -186,5 +189,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(dataDir, { recursive: true });
   const db = openDb(path.join(dataDir, 'trip.db'));
   const port = Number(process.env.PORT || 3000);
-  createApp(db, { photos: process.env.PHOTOS !== 'off' }).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
+  createApp(db, { photos: process.env.PHOTOS !== 'off', routes: true }).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
 }

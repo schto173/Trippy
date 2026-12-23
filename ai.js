@@ -223,7 +223,8 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     title: String(ai.title || page?.title || text || 'New idea').slice(0, 80),
     description: ai.description || page?.description || '',
     details: tidyDetails(ai.details),
-    url: url ? (komootRoute(url) ? url : page?.finalUrl || url) : null, // keep Komoot share tokens
+    url: url && !komootRoute(url) ? page?.finalUrl || url : null,
+    route_url: komootRoute(url)?.url ?? null, // keeps the share token
     place: placeName(ai.place, ai.title || page?.title),
     lat: coords?.lat ?? null,
     lng: coords?.lng ?? null,

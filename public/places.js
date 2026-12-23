@@ -7,6 +7,9 @@ export const isCoords = s => COORDS.test(String(s || '').trim());
 /** The name to show and to search for. Old ideas may have coordinates as their place. */
 export const placeOf = i => (isCoords(i?.place) ? i.title : i?.place || null);
 
+/** What to search for: nothing when we have the exact pin (car park of a route). */
+export const navName = i => (i?.pin_exact ? null : placeOf(i));
+
 const target = (lat, lng, name) => (name && !isCoords(name) ? encodeURIComponent(name) : lat != null ? `${lat},${lng}` : encodeURIComponent(name || ''));
 
 /** Opens Google Maps and starts turn-by-turn navigation right away (Android). */

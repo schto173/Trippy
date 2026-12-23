@@ -37,6 +37,15 @@ const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
 
+/** Moves a Komoot link from "link" to "route". */
+const routeFromLink = d => {
+  const found = komootRoute(d.url);
+  if (!found) return d;
+  if (!d.route_url) d.route_url = found.url;
+  if (komootRoute(d.route_url)?.url === found.url) d.url = null;
+  return d;
+};
+
 const pick = (obj, fields) => {
   const out = {};
   for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f] === '' ? null : obj[f];
@@ -52,8 +61,12 @@ export function openDb(path = ':memory:') {
   // migrations
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'details')) db.exec('ALTER TABLE ideas ADD COLUMN details TEXT');
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'route_url')) db.exec('ALTER TABLE ideas ADD COLUMN route_url TEXT');
-  for (const col of ['image_url', 'image_page', 'image_credit']) {
+  for (const col of ['image_url', 'image_page', 'image_credit', 'route_checked', 'pin_exact']) {
     if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} TEXT`);
+  }
+  // a Komoot link belongs in the route field, wherever it was typed
+  for (const i of db.prepare('SELECT id, url FROM ideas WHERE url IS NOT NULL AND route_url IS NULL').all()) {
+    if (komootRoute(i.url)) db.prepare('UPDATE ideas SET route_url = ?, url = NULL WHERE id = ?').run(komootRoute(i.url).url, i.id);
   }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
@@ -117,8 +130,7 @@ export function openDb(path = ':memory:') {
     // ideas
     /** data.needs (optional): [{item, qty, category}] saved as bring items linked to the idea. */
     addIdea(memberId, data) {
-      const d = pick(data, IDEA_FIELDS);
-      if (!d.route_url) d.route_url = komootRoute(d.url)?.url ?? null;
+      const d = routeFromLink(pick(data, IDEA_FIELDS));
       if (!d.title) throw new Error('title required');
       const id = insert('ideas', { ...d, created_by: memberId });
       for (const n of Array.isArray(data.needs) ? data.needs.slice(0, 30) : []) {
@@ -129,7 +141,8 @@ export function openDb(path = ':memory:') {
     updateIdea(id, data) {
       const old = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
       if (!old) return;
-      const changes = pick({ ...data, archived: undefined }, IDEA_FIELDS);
+      const changes = routeFromLink(pick({ ...data, archived: undefined }, IDEA_FIELDS));
+      if (changes.place !== undefined && (changes.place || '') !== (old.place || '')) changes.pin_exact = null;
       const typed = data.image_url === undefined ? undefined : String(data.image_url || '').trim();
       const shown = old.image_url && old.image_url !== 'none' ? old.image_url : '';
       if (typed !== undefined && typed !== shown) {
@@ -139,6 +152,12 @@ export function openDb(path = ':memory:') {
         Object.assign(changes, { image_url: null, image_page: null, image_credit: null }); // search again
       }
       update('ideas', id, changes);
+    },
+    /** Start or car park of a route. The exact pin is what we navigate to. */
+    setStart(id, routeUrl, start) {
+      const old = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
+      if (!old || old.route_url !== routeUrl) return;
+      update('ideas', id, { route_checked: start?.retry ? null : routeUrl, ...(start && { lat: start.lat, lng: start.lng, place: start.place, pin_exact: 1, duration: old.duration || start.duration }) });
     },
     /** Result of the photo search; null means nothing fitted. */
     setPhoto: (id, p) => update('ideas', id, { image_url: p?.url || 'none', image_page: p?.page || null, image_credit: p?.credit || null }),
