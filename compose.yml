@@ -35,12 +35,12 @@ services:
       DEPLOY_BRANCH: main
       DEPLOY_SERVICE: web
       HOOK_PATH: /__deploy
-      REPO_DIR: ${DEPLOY_DIR:-/srv/docker/trippy}
+      REPO_DIR: ${DEPLOY_DIR:-/srv/docker/experiments/trippy}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # The repo must be mounted at its REAL host path (same path inside and out), so that
       # build contexts the host docker daemon sees still resolve. Set DEPLOY_DIR in .env.
-      - ${DEPLOY_DIR:-/srv/docker/trippy}:${DEPLOY_DIR:-/srv/docker/trippy}
+      - ${DEPLOY_DIR:-/srv/docker/experiments/trippy}:${DEPLOY_DIR:-/srv/docker/experiments/trippy}
     networks:
       - traefik_default
     labels:

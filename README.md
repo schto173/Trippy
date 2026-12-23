@@ -31,9 +31,9 @@ and 2 dogs (Black Forest + Vosges), with an easy view for low vision and a voice
 ## Deploy (Docker + Traefik)
 
 ```sh
-git clone https://github.com/schto173/trippy /srv/docker/trippy
-cd /srv/docker/trippy && cp .env.example .env
-# set STACK, DOMAIN, TRIP_CODE, GLM_API_KEY, DEPLOY_DIR=/srv/docker/trippy and
+git clone https://github.com/schto173/trippy /srv/docker/experiments/trippy
+cd /srv/docker/experiments/trippy && cp .env.example .env
+# set STACK, DOMAIN, TRIP_CODE, GLM_API_KEY, DEPLOY_DIR=/srv/docker/experiments/trippy and
 # WEBHOOK_SECRET=$(openssl rand -hex 32)
 docker compose up -d --build        # starts web + the deploy webhook
 ```
