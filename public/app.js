@@ -1474,29 +1474,65 @@ function bringForm(b = {}) {
   });
 }
 
-// kept for this visit only, so it is typed once when adding several people
+// kept for this visit only, so it is typed once
 let adminPw = '';
-function addPersonSheet() {
+async function adminSheet() {
+  if (!adminPw) return adminLogin();
+  const groupOf = m => groupIds(S.members, m.id).slice(1).map(id => member(id)?.name).join(', ');
   sheet(`
-    <h2>Add a person</h2>
-    <label for="a-pw">Admin password</label><input id="a-pw" type="password" value="${esc(adminPw)}" autocomplete="current-password">
+    <h2>People and groups</h2>
+    <div class="card" style="padding:0.25rem 0.9rem">${S.members.map(m => `<div class="bring-row">
+      <label class="pick grow"><input type="checkbox" value="${m.id}"> <span>${m.emoji} ${esc(m.name)}<span class="muted" style="display:block">${groupOf(m) ? `with ${esc(groupOf(m))}` : 'on their own'}</span></span></label>
+      ${m.id === S.me ? '' : `<button class="btn small ghost" data-remove="${m.id}" aria-label="Remove ${esc(m.name)}">${icon('trash')}</button>`}
+    </div>`).join('')}</div>
+    <button class="btn light block" id="a-group">${icon('users')} Group the ticked people</button>
+    <p class="muted">Tick who belongs together. Tick one person alone to take them out of their group.</p>
+    <div class="section-title">${icon('add')} Add a person</div>
     <label for="a-name">Their name</label><input id="a-name" maxlength="30" placeholder="e.g. Alex">
     <label for="a-emoji">Animal</label><select id="a-emoji">${opts(EMOJIS.map(e => [e, e]), EMOJIS[S.members.length % EMOJIS.length])}</select>
     <p class="muted">Then send them their link. They need no password or trip code.</p>
     <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-save">Add</button></div>
   `, el => {
+    const admin = async (path, body, done) => {
+      try { await api('POST', path, { admin_password: adminPw, ...body }); } catch (e) { return toast(e.message, true); }
+      await refresh({ force: true });
+      toast(done);
+      adminSheet();
+    };
     $('#a-back', el).onclick = settingsSheet;
-    $('#a-save', el).onclick = async () => {
+    $('#a-group', el).onclick = () => {
+      const ids = [...el.querySelectorAll('input[type=checkbox]:checked')].map(x => Number(x.value));
+      if (!ids.length) return toast('Tick who belongs together', true);
+      admin('/api/admin/group', { member_ids: ids }, 'Saved');
+    };
+    el.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
+      const m = member(Number(b.dataset.remove));
+      // ask() opens on top; redraw the sheet either way
+      if (await ask(`Remove ${m.name}? Their votes are deleted, what they bring is open again and their link stops working.`, 'Remove')) await admin('/api/admin/remove', { member_id: m.id }, `${m.name} removed`);
+      else adminSheet();
+    });
+    $('#a-save', el).onclick = () => {
       const name = $('#a-name', el).value.trim();
       if (!name) return toast('Who is it?', true);
-      try {
-        await api('POST', '/api/members', { admin_password: $('#a-pw', el).value, name, emoji: $('#a-emoji', el).value });
-      } catch (e) { return toast(e.message, true); }
-      adminPw = $('#a-pw', el).value;
-      await refresh({ force: true });
-      toast(`${name} added`);
-      settingsSheet();
+      admin('/api/members', { name, emoji: $('#a-emoji', el).value }, `${name} added`);
     };
+  });
+}
+
+function adminLogin() {
+  sheet(`
+    <h2>Admin</h2>
+    <label for="a-pw">Admin password</label><input id="a-pw" type="password" autocomplete="current-password">
+    <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-go">Open</button></div>
+  `, el => {
+    $('#a-back', el).onclick = settingsSheet;
+    $('#a-go', el).onclick = async () => {
+      const pw = $('#a-pw', el).value;
+      try { await api('POST', '/api/admin/check', { admin_password: pw }); } catch (e) { return toast(e.message, true); }
+      adminPw = pw;
+      adminSheet();
+    };
+    $('#a-pw', el).onkeydown = e => { if (e.key === 'Enter') $('#a-go', el).click(); };
   });
 }
 
@@ -1586,7 +1622,7 @@ function settingsSheet() {
     <div class="section-title">${icon('link')} Re-join links</div>
     <p class="muted">For a new phone or after logging out. Whoever opens a link is that person, so send it only to them.</p>
     <div class="card" id="t-links" style="padding:0.25rem 0.9rem"><p class="muted">Loading…</p></div>
-    <button class="btn light block" id="t-addperson">${icon('add')} Add a person (admin)</button>
+    <button class="btn light block" id="t-addperson">${icon('users')} Admin: people and groups</button>
     <button class="btn light block" id="t-install" style="margin-top:0.5rem">${icon('home')} Install the app on this phone</button>
     ${DEMO ? '<button class="btn light block" id="demo-reset">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
     ${S.schedule.length ? '' : `<button class="btn ghost block" id="t-redo" style="margin-top:0.5rem">${icon('sparkle')} Run the trip setup again</button>`}
@@ -1594,7 +1630,7 @@ function settingsSheet() {
   `, (el, close) => {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
     showLinks($('#t-links', el));
-    $('#t-addperson', el).onclick = addPersonSheet;
+    $('#t-addperson', el).onclick = adminSheet;
     $('#t-install', el).onclick = installApp;
     $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {

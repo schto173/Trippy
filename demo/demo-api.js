@@ -366,6 +366,18 @@
       st.members.push({ id, name: b.name, emoji: b.emoji || '🙂', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null });
       return { id };
     }],
+    ['POST', /^\/api\/admin\/check$/, () => {}],
+    ['POST', /^\/api\/admin\/group$/, (b) => {
+      const ids = (b.member_ids || []).map(Number), team = Math.max(0, ...st.members.map(m => m.team || 0)) + 1;
+      for (const m of st.members) if (ids.includes(m.id)) m.team = team;
+      for (const m of st.members) if (m.team != null && st.members.filter(o => o.team === m.team).length < 2) m.team = null;
+    }],
+    ['POST', /^\/api\/admin\/remove$/, (b) => {
+      const id = Number(b.member_id);
+      st.members = st.members.filter(m => m.id !== id);
+      st.votes = st.votes.filter(v => v.member_id !== id);
+      for (const x of st.bring) if (x.assignee_id === id) { x.assignee_id = null; x.done = 0; }
+    }],
     ['GET', /^\/api\/links$/, () => st.members.map(({ id, name, emoji }) => ({ id, name, emoji, token: `demo-${id}` }))],
     ['PUT', /^\/api\/group$/, (b) => {
       const mates = (b.member_ids || []).map(Number).filter(x => x !== 1);

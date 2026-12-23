@@ -1,5 +1,5 @@
 // App shell cache: stale-while-revalidate for static files, never caches /api.
-const CACHE = 'trip-v19';
+const CACHE = 'trip-v20';
 const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/group.js', '/rejoin.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png',
   '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 

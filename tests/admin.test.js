@@ -30,3 +30,24 @@ test('without an admin password nobody can add people', () => run({ adminPasswor
   const me = (await post('/api/join', { code: 'c', name: 'Ann' })).data;
   assert.equal((await post('/api/members', { admin_password: '', name: 'Ben' }, me.token)).status, 403);
 }));
+
+test('the admin makes groups and removes people; their link stops and their things open up', () => run({ adminPassword: 'boss' }, async (post, url) => {
+  const join = async name => (await post('/api/join', { code: 'c', name })).data;
+  const [ann, ben, cleo] = [await join('Ann'), await join('Ben'), await join('Cleo')];
+  const get = async token => { const r = await fetch(`${url}/api/state`, { headers: { 'x-token': token } }); return { status: r.status, ...(await r.json()) }; };
+  const ids = [ben.member.id, cleo.member.id];
+  assert.equal((await post('/api/admin/group', { admin_password: 'x', member_ids: ids }, ann.token)).status, 403);
+  assert.equal((await post('/api/admin/group', { admin_password: 'boss', member_ids: ids }, ann.token)).status, 200);
+  const teams = (await get(ann.token)).members.map(m => m.team);
+  assert.ok(teams[0] == null && teams[1] === teams[2] && teams[1] != null);
+
+  await post('/api/ideas', { title: 'Spa', needs: [{ item: 'Wine' }] }, ben.token);
+  const item = (await get(ann.token)).bring[0];
+  await post(`/api/bring/${item.id}/claim`, {}, ben.token);
+  assert.equal((await post('/api/admin/remove', { admin_password: 'boss', member_id: ann.member.id }, ann.token)).status, 400);
+  assert.equal((await post('/api/admin/remove', { admin_password: 'boss', member_id: ben.member.id }, ann.token)).status, 200);
+  assert.equal((await get(ben.token)).status, 401);
+  const s = await get(ann.token);
+  assert.deepEqual(s.members.map(m => [m.name, m.team]), [['Ann', null], ['Cleo', null]]);
+  assert.deepEqual([s.bring[0].assignee_id, s.ideas[0].created_by, s.ideas[0].votes], [null, null, []]);
+}));

@@ -91,13 +91,31 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
 
   // whoever knows the admin password adds people; they get in by their link
   const digest = v => crypto.createHash('sha256').update(String(v)).digest();
-  app.post('/api/members', wrap(async req => {
-    const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  const requireAdmin = async req => {
     if (!adminPassword) fail(403, 'No admin password is set on the server');
     if (!crypto.timingSafeEqual(digest(req.body?.admin_password || ''), digest(adminPassword))) {
       await new Promise(r => setTimeout(r, 800)); // slow guessing down
       fail(403, 'Wrong admin password');
     }
+  };
+  app.post('/api/admin/check', wrap(requireAdmin));
+  app.post('/api/admin/group', wrap(async req => {
+    await requireAdmin(req);
+    const [first, ...rest] = (Array.isArray(req.body.member_ids) ? req.body.member_ids : []).map(Number);
+    if (!db.links().some(m => m.id === first)) fail(400, 'Tick who belongs together');
+    db.setGroup(first, rest); // one person alone = out of any group
+    notify();
+  }));
+  app.post('/api/admin/remove', wrap(async req => {
+    await requireAdmin(req);
+    const id = Number(req.body.member_id);
+    if (id === req.me.id) fail(400, 'You cannot remove yourself');
+    db.removeMember(id);
+    notify();
+  }));
+  app.post('/api/members', wrap(async req => {
+    await requireAdmin(req);
     const name = String(req.body.name || '').trim().slice(0, 30);
     if (db.links().some(m => m.name.toLowerCase() === name.toLowerCase())) fail(409, `${name} is already in`);
     const m = db.join(name, String(req.body.emoji || '').slice(0, 8));

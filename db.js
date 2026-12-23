@@ -138,6 +138,16 @@ export function openDb(path = ':memory:') {
       if (mates.length) for (const id of [memberId, ...mates]) db.prepare('UPDATE members SET team = ? WHERE id = ?').run(team, id);
       db.exec('UPDATE members SET team = NULL WHERE team IN (SELECT team FROM members GROUP BY team HAVING COUNT(*) < 2)');
     },
+    /** Their votes and ticks go; what they took is open again. Ids get reused, so no trace may point at them. */
+    removeMember(id) {
+      for (const sql of [
+        'DELETE FROM votes WHERE member_id = ?', 'DELETE FROM packed WHERE member_id = ?',
+        'UPDATE bring SET assignee_id = NULL, done = 0 WHERE assignee_id = ?', 'UPDATE bring SET created_by = NULL WHERE created_by = ?',
+        'UPDATE ideas SET created_by = NULL WHERE created_by = ?', 'UPDATE schedule SET created_by = NULL WHERE created_by = ?',
+        'UPDATE schedule SET cook_id = NULL WHERE cook_id = ?', 'DELETE FROM members WHERE id = ?',
+      ]) db.prepare(sql).run(id);
+      db.exec('UPDATE members SET team = NULL WHERE team IN (SELECT team FROM members GROUP BY team HAVING COUNT(*) < 2)');
+    },
     setPacked(item, memberId, on) {
       const key = itemKey(item);
       if (!key) throw new Error('item required');
