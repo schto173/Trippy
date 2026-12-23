@@ -1,3 +1,4 @@
+import { describeLink } from './staylinks.js';
 import crypto from 'node:crypto';
 import { groupIds } from './public/group.js';
 import express from 'express';
@@ -157,6 +158,12 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.post('/api/stays', wrap(req => ({ id: db.addStay(req.body) })));
   app.patch('/api/stays/:id', wrap(req => { db.updateStay(id(req), req.body); }));
   app.delete('/api/stays/:id', wrap(req => { db.deleteStay(id(req)); }));
+  app.post('/api/stays/:id/links', wrap(async req => {
+    const url = String(req.body?.url || '').trim().match(/https?:\/\/\S+/)?.[0];
+    if (!url || url.length > 2000) throw new Error('Paste a full link, starting with https://');
+    return { id: db.addStayLink(id(req), { url, ...(await describeLink(url)) }) };
+  }));
+  app.delete('/api/stay-links/:id', wrap(req => { db.deleteStayLink(id(req)); }));
   app.post('/api/geocode', wrap(async req => (await ai.geocode(req.body.q)) || { error: 'not found' }));
 
   // Ideas

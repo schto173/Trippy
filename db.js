@@ -91,6 +91,7 @@ export function openDb(path = ':memory:') {
   // existing people chose their animal when they joined
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'picked')) db.exec('ALTER TABLE members ADD COLUMN picked INTEGER DEFAULT 1');
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
+  db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -171,12 +172,21 @@ export function openDb(path = ':memory:') {
     },
     /** Setup: replace all stays at once (only safe while nothing is planned yet). */
     replaceStays(list = []) {
+      db.prepare('DELETE FROM stay_links').run();
       db.prepare('DELETE FROM stays').run();
       for (const s of list.slice(0, 10)) if (s?.name) insert('stays', pick(s, STAY_FIELDS));
     },
     addStay: data => insert('stays', pick(data, STAY_FIELDS)),
     updateStay: (id, data) => update('stays', id, pick(data, STAY_FIELDS)),
-    deleteStay: id => db.prepare('DELETE FROM stays WHERE id = ?').run(id),
+    deleteStay(id) {
+      db.prepare('DELETE FROM stay_links WHERE stay_id = ?').run(id);
+      db.prepare('DELETE FROM stays WHERE id = ?').run(id);
+    },
+    addStayLink(stayId, { url, title = null, note = null }) {
+      if (!db.prepare('SELECT 1 FROM stays WHERE id = ?').get(stayId)) throw Object.assign(new Error('Stay not found'), { status: 404 });
+      return insert('stay_links', { stay_id: stayId, url, title, note });
+    },
+    deleteStayLink: id => db.prepare('DELETE FROM stay_links WHERE id = ?').run(id),
     // ideas
     /** data.needs (optional): [{item, qty, category}] saved as bring items linked to the idea. */
     addIdea(memberId, data) {
@@ -295,7 +305,8 @@ export function openDb(path = ':memory:') {
           return { name: g('trip_name'), group_size: g('group_size') ? Number(g('group_size')) : null, dogs: g('dogs') || '', notes: g('notes') || '', setup_done: g('setup_done') === '1' };
         })(),
         ai_tips: JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get('ai_tips')?.value || '[]'),
-        stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
+        stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all()
+          .map(s => ({ ...s, links: db.prepare('SELECT id, url, title, note FROM stay_links WHERE stay_id = ? ORDER BY id').all(s.id) })),
         members: db.prepare('SELECT id, name, emoji, picked, admin, team, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
         ideas,
         schedule: db.prepare('SELECT * FROM schedule ORDER BY date, id').all()

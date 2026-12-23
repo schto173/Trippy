@@ -382,6 +382,11 @@
     }],
     ['PUT', /^\/api\/me$/, (b) => { Object.assign(find(st.members, 1), { emoji: b.emoji, picked: 1 }); }],
     ['GET', /^\/api\/links$/, () => st.members.map(({ id, name, emoji }) => ({ id, name, emoji, token: `demo-${id}` }))],
+    ['POST', /^\/api\/stays\/(\d+)\/links$/, (b, id) => {
+      const s = find(st.stays, id), host = new URL(b.url).hostname.replace(/^www\./, '');
+      (s.links ||= []).push({ id: ++st.seq, url: b.url, title: /airbnb/.test(host) ? 'Airbnb listing (name shows on your server)' : host, note: null });
+    }],
+    ['DELETE', /^\/api\/stay-links\/(\d+)$/, (b, id) => { for (const s of st.stays) s.links = (s.links || []).filter(l => l.id !== id); }],
     ['POST', /^\/api\/packed$/, (b) => {
       const item = String(b.item).trim().toLowerCase(), member_id = Number(b.member_id) || 1;
       st.packed = (st.packed || []).filter(p => p.item !== item || p.member_id !== member_id);

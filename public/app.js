@@ -499,6 +499,7 @@ function renderIdeas(view) {
       <button class="chip ${ui.stayFilter === 'all' ? 'on' : ''}" data-stay="all">All stays</button>
       ${S.stays.map(s => `<button class="chip ${ui.stayFilter === String(s.id) ? 'on' : ''}" data-stay="${s.id}"><span style="width:.6rem;height:.6rem;border-radius:50%;background:${stayColor(s)}"></span>${esc(s.name)}</button>`).join('')}
     </div>
+    ${S.stays.filter(s => String(s.id) === ui.stayFilter).map(stayLinks).join('')}
     <div class="chips" role="group" aria-label="Filter by type">
       ${[['all', '', 'Everything'], ['activity', 'hike', 'Things to do'], ['food', 'food', 'Food']].map(([k, ic, l]) =>
         `<button class="chip ${ui.kindFilter === k ? 'on' : ''}" data-kind="${k}">${ic ? icon(ic) : ''}${l}</button>`).join('')}
@@ -1113,6 +1114,36 @@ function renderToday(view) {
 }
 
 // ----- Map tab -----
+/** A stay with its links (booking page, house rules, ...). Anyone can add one. */
+const stayLinks = s => `<div class="card staycard" style="border-left:6px solid ${stayColor(s)}">
+  <b>${icon('home')} ${esc(s.name)}</b>
+  ${s.address ? `<div class="muted">${esc(s.address)}</div>` : ''}
+  ${(s.links || []).map(l => `<div class="bring-row">
+    <a class="grow" href="${esc(l.url)}" target="_blank" rel="noopener"><span class="t">${icon('link')} ${esc(l.title || l.url)}</span>${l.note ? `<span class="muted">${esc(l.note)}</span>` : ''}</a>
+    <button class="btn small ghost" data-unlink="${l.id}" aria-label="Remove the link ${esc(l.title || l.url)}">${icon('trash')}</button>
+  </div>`).join('')}
+  <button class="btn small light block" data-addlink="${s.id}" style="margin-top:0.4rem">${icon('add')} Add link</button>
+</div>`;
+
+function stayLinkForm(s) {
+  sheet(`
+    <h2>Add a link to ${esc(s.name)}</h2>
+    <label for="l-url">Link</label><input id="l-url" type="url" placeholder="https://www.airbnb.com/rooms/…">
+    <p class="muted">Airbnb links show the listing’s name. Other links show the website.</p>
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="l-save">Add</button></div>
+  `, (el, close) => {
+    $('#l-save', el).onclick = async e => {
+      const url = $('#l-url', el).value.trim();
+      if (!/https?:\/\//.test(url)) return toast('Paste a full link, starting with https://', true);
+      busy(e.currentTarget, 'Reading…', async () => {
+        await api('POST', `/api/stays/${s.id}/links`, { url });
+        await refresh({ force: true });
+        close();
+      });
+    };
+  });
+}
+
 function renderMap(view) {
   const days = tripDays();
   const d = ui.day;
@@ -1124,6 +1155,8 @@ function renderMap(view) {
       <button class="btn light" data-act="fit">${icon('map')} Fit</button>
     </div>
     <div id="map" role="application" aria-label="Map of stays, ideas and people"></div>
+    <div class="section-title">${icon('home')} Stays</div>
+    ${S.stays.map(stayLinks).join('') || '<p class="muted">No stays yet.</p>'}
 `;
   mountMap(items);
 }
@@ -1943,6 +1976,8 @@ document.addEventListener('click', async e => {
     const b = S.bring.find(x => x.id === Number(d.bdone));
     return act(() => api('PATCH', `/api/bring/${b.id}`, { done: !b.done }));
   }
+  if (d.addlink) return stayLinkForm(stay(Number(d.addlink)));
+  if (d.unlink) return ask('Remove this link for everyone?', 'Remove').then(ok => ok && act(() => api('DELETE', `/api/stay-links/${d.unlink}`), 'Removed'));
   if (d.pack) return act(() => tickItem(d.pack, Number(d.member) || S.me));
   if (d.need) {
     const b = S.bring.find(x => x.id === Number(d.need));

@@ -47,6 +47,9 @@ The admin puts people (a family, a couple) into one group under **⚙ → People
 ### Admin and installing
 Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and you stay admin. **⚙ → People and groups** then adds people (then send them their link), puts them into groups and removes them. People with a link need no password or trip code. **⚙ → Install the app on this phone** puts it on the home screen.
 
+### Stay links
+On the **Map** tab, anyone can add links to a stay (booking page, house rules). Airbnb links are read for the listing name; other links show the website.
+
 ### Parking
 Optional per idea (**⋯ → Edit → Parking**: a name or a Google Maps link). When set, **Go**, **Navigate** and "go there" lead to the parking. Komoot routes fill it in by themselves.
 
