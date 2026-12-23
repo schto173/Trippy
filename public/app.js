@@ -215,7 +215,8 @@ function stayForDay(d) {
 }
 const myVote = i => i.votes.find(v => v.member_id === S.me) || { value: 0, star: 0 };
 function similarIdeas(title) {
-  const words = t => new Set(String(t).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3));
+  const GENERIC = new Set(['night', 'evening', 'morning', 'afternoon', 'dinner', 'lunch', 'breakfast', 'walk', 'visit', 'trip', 'with', 'tour', 'house', 'airbnb', 'cook', 'abend', 'soir', 'soirée', 'winter', 'day', 'the', 'and']);
+  const words = t => new Set(String(t).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3 && !GENERIC.has(w)));
   const a = words(title);
   if (!a.size) return [];
   return S.ideas.filter(i => { const b = words(i.title); return [...a].some(w => b.has(w)); });
@@ -387,7 +388,10 @@ function ideaCard(i, n, isScheduled) {
         <div class="score" aria-label="${i.score} points">${i.score}<small>points</small></div>
       </div>
       ${i.description ? `<p style="margin:0.5rem 0 0.25rem">${esc(i.description)}</p>` : ''}
-      <div>${tags}${dogTag}</div>
+      <div>${tags}${i.kind === 'food' ? '' : dogTag}</div>
+      ${i.details ? `<details class="idetails" ${easy ? 'open' : ''}><summary>${icon(i.kind === 'food' ? 'cook' : 'list')} ${i.kind === 'food' ? 'Recipe' : 'Details'}</summary>
+        <div class="dtext">${esc(i.details).replace(/\n/g, '<br>')}</div>
+        <button class="btn small light" data-say-details="${i.id}">${icon('speak')} Read ${i.kind === 'food' ? 'the recipe' : 'aloud'}</button></details>` : ''}
       ${needsBlock(i)}
       <div class="row wrap" style="margin-top:0.35rem;font-size:0.9rem">
         ${i.place || i.lat != null ? `<a href="${gmaps(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('pin')} ${esc(i.place || 'Map')}</a>` : ''}
@@ -408,8 +412,19 @@ function ideaCard(i, n, isScheduled) {
 function needsBlock(i) {
   const needs = S.bring.filter(b => b.idea_id === i.id);
   const covered = needs.filter(b => b.assignee_id != null).length;
+  const open = needs.filter(b => b.assignee_id == null).length;
+  if (i.kind === 'food' && needs.length > 4) {
+    const buyers = [...new Set(needs.map(b => b.assignee_id).filter(Boolean))];
+    return `<div class="needs">
+      <div class="needs-head">${icon('cart')} ${needs.length} ingredients <span class="count">${open ? `${open} not covered yet` : `all covered by ${buyers.map(face).join('')}`}</span></div>
+      <div class="row wrap" style="margin-top:0.45rem">
+        ${open ? `<button class="btn small ember" data-buy-all="${i.id}">${icon('hand')} I'll buy all ${open === needs.length ? '' : `${open} open `}</button>` : ''}
+        <button class="btn small light" data-needs-edit="${i.id}">${icon('list')} Show list</button>
+      </div>
+    </div>`;
+  }
   return `<div class="needs">
-    <div class="needs-head">${icon('bring')} What we need ${needs.length ? `<span class="count">${covered} of ${needs.length} covered</span>` : ''}</div>
+    <div class="needs-head">${icon(i.kind === 'food' ? 'cart' : 'bring')} ${i.kind === 'food' ? 'Ingredients' : 'What we need'} ${needs.length ? `<span class="count">${covered} of ${needs.length} covered</span>` : ''}</div>
     <div class="needs-chips">
       ${needs.map(b => {
         const who = b.assignee_id ? member(b.assignee_id) : null;
@@ -427,7 +442,7 @@ function needsSheet(ideaId) {
   const i = S.ideas.find(x => x.id === ideaId);
   const needs = S.bring.filter(b => b.idea_id === ideaId);
   sheet(`
-    <h2>${esc(i.title)}: what we need</h2>
+    <h2>${esc(i.title)}: ${i.kind === 'food' ? 'ingredients' : 'what we need'}</h2>
     <div class="card" style="padding:0.25rem 0.9rem">
       ${needs.length ? needs.map(b => `<div class="bring-row">
         <div class="grow"><div class="t">${esc(b.item)}${b.qty ? ` <span class="muted">· ${esc(b.qty)}</span>` : ''}</div>
@@ -436,6 +451,7 @@ function needsSheet(ideaId) {
         <button class="btn small ghost" data-s-del="${b.id}" aria-label="Remove ${esc(b.item)}">${icon('trash')}</button>
       </div>`).join('') : '<p class="muted">Nothing listed yet.</p>'}
     </div>
+    ${needs.some(b => b.assignee_id == null) ? `<button class="btn ember block" id="n-all" style="margin-bottom:0.4rem">${icon('hand')} I'll bring / buy all open items</button>` : ''}
     <label for="n-text">Add items (separate with commas)</label>
     <div class="row"><input id="n-text" placeholder="e.g. sledges, warm gloves, thermos"><button class="mic" id="n-mic" style="background:var(--snow)" aria-label="Start talking">${icon('mic')}</button></div>
     <label class="row" style="gap:0.5rem;font-weight:600;color:var(--ink)"><input type="checkbox" id="n-mine" style="width:1.4rem;min-height:1.4rem"> I'll bring these myself</label>
@@ -449,6 +465,7 @@ function needsSheet(ideaId) {
     el.querySelectorAll('[data-s-claim]').forEach(b => b.onclick = async () => { await api('POST', `/api/bring/${b.dataset.sClaim}/claim`).catch(e => toast(e.message, true)); reopen(); });
     el.querySelectorAll('[data-s-unclaim]').forEach(b => b.onclick = async () => { await api('PATCH', `/api/bring/${b.dataset.sUnclaim}`, { assignee_id: null, done: false }).catch(e => toast(e.message, true)); reopen(); });
     el.querySelectorAll('[data-s-del]').forEach(b => b.onclick = async () => { await api('DELETE', `/api/bring/${b.dataset.sDel}`).catch(e => toast(e.message, true)); reopen(); });
+    $('#n-all', el)?.addEventListener('click', async () => { for (const b of needs.filter(x => x.assignee_id == null)) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); reopen(); });
     const ta = $('#n-text', el);
     $('#n-mic', el).onclick = e => dictate(ta, e.currentTarget);
     $('#n-add', el).onclick = async () => {
@@ -884,7 +901,7 @@ const slotOpts = sel => opts(SLOTS.map(s => [s.id, s.label]), sel);
 
 function readIdeaForm(el, draft) {
   return {
-    title: $('#f-title', el).value.trim(), description: $('#f-desc', el).value.trim(),
+    title: $('#f-title', el).value.trim(), description: $('#f-desc', el).value.trim(), details: $('#f-details', el).value.trim(),
     kind: $('#f-kind', el).value, stay_id: $('#f-stay', el).value ? Number($('#f-stay', el).value) : null,
     duration: $('#f-dur', el).value, cost: $('#f-cost', el).value, dogs: $('#f-dogs', el).value,
     weather: $('#f-weather', el).value, place: $('#f-place', el).value.trim(), url: $('#f-url', el).value.trim(),
@@ -903,16 +920,17 @@ async function saveIdea(body, draft) {
 }
 const ideaFields = draft => `
     <label for="f-title">Title</label><input id="f-title" value="${esc(draft.title)}">
-    <label for="f-desc">Description</label><textarea id="f-desc" rows="3">${esc(draft.description)}</textarea>
+    <label for="f-desc">Description</label><textarea id="f-desc" rows="2">${esc(draft.description)}</textarea>
+    <label for="f-details">${draft.kind === 'food' ? 'Recipe' : 'Details'}</label><textarea id="f-details" rows="${draft.details ? 6 : 2}" placeholder="steps, tips, how to get there…">${esc(draft.details)}</textarea>
     <div class="grid2">
       <div><label for="f-kind">Type</label><select id="f-kind">${opts([['activity', 'Activity'], ['restaurant', 'Eat out'], ['food', 'Cook / buy']], draft.kind)}</select></div>
       <div><label for="f-stay">Stay</label><select id="f-stay">${stayOpts(draft.stay_id)}</select></div>
       <div><label for="f-dur">Duration</label><input id="f-dur" value="${esc(draft.duration)}" placeholder="2 h"></div>
       <div><label for="f-cost">Cost</label><input id="f-cost" value="${esc(draft.cost)}" placeholder="free"></div>
-      <div><label for="f-dogs">Dogs</label><select id="f-dogs">${opts([['unknown', 'Not sure'], ['yes', 'Dogs ok'], ['no', 'No dogs']], draft.dogs)}</select></div>
-      <div><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
+      <div class="nofood"><label for="f-dogs">Dogs</label><select id="f-dogs">${opts([['unknown', 'Not sure'], ['yes', 'Dogs ok'], ['no', 'No dogs']], draft.dogs)}</select></div>
+      <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
     </div>
-    <label for="f-place">Place</label><input id="f-place" value="${esc(draft.place)}" placeholder="Titisee, Germany">
+    <div class="nofood"><label for="f-place">Place</label><input id="f-place" value="${esc(draft.place)}" placeholder="Titisee, Germany"></div>
     <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">`;
 
 function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
@@ -924,11 +942,13 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
       <div class="row wrap" style="margin-top:0.4rem">${sim.slice(0, 2).map(s => `<button class="btn small" data-upvote="${s.id}">${icon('up')} Vote “${esc(s.title)}” instead</button>`).join('')}</div>
     </div>` : ''}
     ${ideaFields(draft)}
-    ${draft.id ? '' : `<label>What we need</label><div class="needs-chips" id="f-needs"></div>
+    ${draft.id ? '' : `<label>${draft.kind === 'food' ? 'Ingredients to buy / bring' : 'What we need'}</label><div class="needs-chips" id="f-needs"></div>
       <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>`}
     <p class="muted">${draft.lat != null ? `${icon('pin')} Location found` : 'No pin yet: it will be looked up from “Place”.'}</p>
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="f-save">${saveLabel}</button></div>
   `, (el, close) => {
+    const kindSync = () => el.querySelectorAll('.nofood').forEach(x => { x.style.display = $('#f-kind', el).value === 'food' ? 'none' : ''; });
+    $('#f-kind', el).addEventListener('change', kindSync); kindSync();
     if (!draft.id) {
       draft.needs = draft.needs || [];
       const drawNeeds = () => {
@@ -978,7 +998,8 @@ function reviewIdeas(drafts) {
         <h3>${esc(d.title)}</h3>
         ${d.description ? `<p>${esc(d.description)}</p>` : ''}
         <div>${d.place ? `<span class="tag">${icon('pin')}${esc(d.place)}</span>` : ''}${d.stay_id ? `<span class="tag">${icon('home')}${esc(stay(d.stay_id)?.name)}</span>` : ''}${d.dogs === 'yes' ? `<span class="tag ok">${icon('dog')}dogs ok</span>` : d.dogs === 'no' ? `<span class="tag warn">${icon('nodog')}no dogs</span>` : ''}</div>
-        ${d.needs?.length ? `<p style="font-size:1rem;margin:0.5rem 0 0"><b>What we need:</b> ${d.needs.map(n => esc(n.item)).join(', ')}</p>` : ''}
+        ${d.details ? `<details class="idetails"><summary>${icon(d.kind === 'food' ? 'cook' : 'list')} ${d.kind === 'food' ? 'Recipe' : 'Details'}</summary><div class="dtext">${esc(d.details).replace(/\n/g, '<br>')}</div></details>` : ''}
+        ${d.needs?.length ? `<p style="font-size:1rem;margin:0.5rem 0 0"><b>${d.kind === 'food' ? 'Ingredients' : 'What we need'}:</b> ${d.needs.map(n => esc(n.qty ? `${n.item} (${n.qty})` : n.item)).join(', ')}</p>` : ''}
         ${sim.length ? `<p class="card" style="background:var(--ember-soft);border:0;font-size:1rem">Already there: <b>${esc(sim[0].title)}</b></p>` : ''}
         <div class="actions" style="flex-direction:column">
           ${sim.length ? `<button class="btn ember block" id="r-vote">${icon('up')} Vote for “${esc(sim[0].title)}”</button>` : `<button class="btn ember block" id="r-post">${icon('check')} Post it</button>`}
@@ -1427,6 +1448,7 @@ document.addEventListener('click', async e => {
     const nd = S.bring.filter(b => b.idea_id === i.id);
     return speak(`${i.title}. ${i.description || ''} ${i.score} points.${nd.length ? ` We need: ${nd.map(b => `${b.item}, ${b.assignee_id ? `${member(b.assignee_id)?.name} brings it` : 'nobody yet'}`).join('; ')}.` : ''} ${i.dogs === 'yes' ? 'Dogs are allowed.' : i.dogs === 'no' ? 'No dogs.' : ''}`);
   }
+  if (d.sayDetails) { const i = S.ideas.find(x => x.id === Number(d.sayDetails)); return speak(`${i.title}. ${i.details.replace(/\n/g, '. ')}`); }
   if (d.scheduleIdea) {
     const i = S.ideas.find(x => x.id === Number(d.scheduleIdea));
     const days = tripDays();
@@ -1456,6 +1478,10 @@ document.addEventListener('click', async e => {
     return toast(`${member(b.assignee_id)?.name} brings ${b.item}`);
   }
   if (d.needsEdit) return needsSheet(Number(d.needsEdit));
+  if (d.buyAll) {
+    const open = S.bring.filter(b => b.idea_id === Number(d.buyAll) && b.assignee_id == null);
+    return act(async () => { for (const b of open) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); }, `${open.length} items on your list now`);
+  }
   if (d.claim) return act(() => api('POST', `/api/bring/${d.claim}/claim`), 'On your list now');
   if (d.bedit) return bringForm(S.bring.find(x => x.id === Number(d.bedit)));
   if (d.bwho) {

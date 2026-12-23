@@ -146,3 +146,11 @@ test('interpretCommand is honest when nothing could be done', async () => {
     assert.match(r.say, /couldn't do that/);
   } finally { restore(); }
 });
+
+test('tidyDetails puts steps and sentences on their own lines', async () => {
+  const { tidyDetails } = await import('../ai.js');
+  assert.equal(tidyDetails('Serves 4 · about 60 min. 1. Boil potatoes. 2. Fry lardons. 10. Eat.'), 'Serves 4 · about 60 min\n1. Boil potatoes.\n2. Fry lardons.\n10. Eat.');
+  assert.equal(tidyDetails('Park at the lot. Dogs on leash are fine.'), 'Park at the lot.\nDogs on leash are fine.');
+  assert.equal(tidyDetails('a\nb'), 'a\nb');
+  assert.equal(tidyDetails(''), null);
+});

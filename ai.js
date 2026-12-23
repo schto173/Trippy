@@ -147,29 +147,44 @@ export function nearestStay(coords, stays) {
   return withPos.reduce((best, s) => (distanceKm(coords, s) < distanceKm(coords, best) ? s : best));
 }
 
-const IDEA_SYSTEM = `You help a group of 4 friends with 2 dogs plan a winter trip (late December) to the Black Forest (Germany) and the Vosges (France).
-Turn the user's link content or note into ONE tidy idea card. Reply with JSON only:
-{"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English (what, why it's nice, practical tips)",
+const ideaSystem = (people = 4) => `You help a group of ${people} friends with 2 dogs plan a winter trip (late December) to the Black Forest (Germany) and the Vosges (France). They stay in self-catering holiday rentals with a normal kitchen.
+Turn the user's link content or note into ONE fully worked-out idea card, so nobody has to do the research themselves. Reply with JSON only:
+{"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English: what it is and why it's nice",
+"details":"the worked-out part, see below (plain text, short lines separated by \\n)",
 "place":"searchable place name with town and country, or null","stay":"exact name of the closest stay from the list, or null",
 "duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
-"needs":[{"item":"thing the group must bring or buy for this","qty":"amount or null","category":"food|gear|dogs|other"}]}
-kind: restaurant = eating out, food = something to cook or buy, activity = everything else.
-Only say dogs "yes"/"no" if the source says so or it is obvious (e.g. forest walk = yes, most thermal spas = no).
-needs: 0-6 shared things the group must bring or buy for this (gear, dog stuff, ingredients when cooking). Not personal clothing everyone packs anyway (jackets, boots, hats). Restaurants usually need nothing. Skip what every holiday rental has.`;
+"needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other"}]}
+kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
+For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
+For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets, what to watch out for with dogs). needs = 0-6 shared things the group must bring for it (gear, dog stuff), not personal clothing everyone packs anyway.
+For a restaurant: details = what to order and whether to book; needs usually empty.
+Only say dogs "yes"/"no" if the source says so or it is obvious (forest walk = yes, most thermal spas = no). Skip what every holiday rental has.`;
 
-const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item).slice(0, 10).map(n => ({
+/** Make details readable as lines: numbered steps on their own line, plain prose split into sentences. */
+export function tidyDetails(text) {
+  if (!text) return null;
+  let t = String(text).trim().slice(0, 1500);
+  if (!t.includes('\n')) {
+    t = /(^|\s)1\.\s/.test(t)
+      ? t.replace(/\s+(?=\d{1,2}\.\s)/g, '\n')
+      : t.replace(/([.!?])\s+(?=[A-ZÄÖÜ])/g, '$1\n');
+  }
+  return t.replace(/^(Serves[^\n]*?)\.\s*\n/, '$1\n');
+}
+
+const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item).slice(0, 15).map(n => ({
   item: (s => s[0].toUpperCase() + s.slice(1))(String(n.item).trim().slice(0, 80)), qty: n.qty ? String(n.qty).slice(0, 40) : null,
   category: ['food', 'gear', 'dogs', 'other'].includes(n.category) ? n.category : 'other',
 }));
 
 /** Turn a link and/or a free-text note into an idea draft. */
-export async function extractIdea({ url, text, stays = [] }) {
+export async function extractIdea({ url, text, stays = [], people = 4 }) {
   const page = url ? await fetchPage(url) : null;
   const stayList = stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)';
   const parts = [`Stays:\n${stayList}`];
   if (text) parts.push(`User note: ${text}`);
   if (page) parts.push(`Link: ${page.finalUrl}\nPage title: ${page.title}\nPage description: ${page.description}\nPage text: ${page.text.slice(0, 4000)}`);
-  const ai = await glmJson(IDEA_SYSTEM, parts.join('\n\n'));
+  const ai = await glmJson(ideaSystem(people), parts.join('\n\n'));
 
   let coords = page?.coords || parseCoordsFromUrl(text);
   if (!coords && ai.place) coords = await geocode(ai.place);
@@ -179,6 +194,7 @@ export async function extractIdea({ url, text, stays = [] }) {
     kind: pickEnum(ai.kind, ['activity', 'restaurant', 'food'], 'activity'),
     title: String(ai.title || page?.title || text || 'New idea').slice(0, 80),
     description: ai.description || page?.description || '',
+    details: tidyDetails(ai.details),
     url: url ? (page?.finalUrl || url) : null,
     place: ai.place || null,
     lat: coords?.lat ?? null,
@@ -186,8 +202,8 @@ export async function extractIdea({ url, text, stays = [] }) {
     stay_id: stay?.id ?? null,
     duration: ai.duration || null,
     cost: ai.cost || null,
-    dogs: pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'),
-    weather: pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
+    dogs: ai.kind === 'food' ? 'unknown' : pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'), // dogs don't matter for a dish
+    weather: ai.kind === 'food' ? 'any' : pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
     needs: cleanNeeds(ai.needs),
   };
 }
@@ -195,21 +211,22 @@ export async function extractIdea({ url, text, stays = [] }) {
 /** Suggest what an existing idea needs, skipping what is already listed for it. */
 export async function suggestNeeds({ idea, existing = [], people = 4 }) {
   const ai = await glmJson(
-    `A group of ${people} friends with 2 dogs, winter trip with self-catering holiday rentals. List the shared things they must bring or buy for this activity or meal: gear, dog stuff, ingredients. Not personal clothing everyone packs anyway (jackets, boots, gloves, hats). Skip what every rental has. Max 6.
+    `A group of ${people} friends with 2 dogs, winter trip with self-catering holiday rentals. For a dish: every ingredient of a proper recipe for ${people} people with amounts (max 15; skip salt, pepper, oil, water). For an activity: shared gear and dog stuff, not personal clothing everyone packs anyway (max 6). Skip what every rental has.
 Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}`,
-    `${idea.kind}: ${idea.title}\n${idea.description || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
+    `${idea.kind}: ${idea.title}\n${idea.description || ''}\n${idea.details || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
   );
   const have = new Set(existing.map(b => norm(b.item)));
   return cleanNeeds(ai.needs).filter(n => !have.has(norm(n.item)));
 }
 
 /** Free brainstorm (often dictated, rambling) -> several idea drafts. */
-export async function brainstorm({ text, stays = [] }) {
+export async function brainstorm({ text, stays = [], people = 4 }) {
   const ai = await glmJson(
-    `${IDEA_SYSTEM.split('Reply with JSON only:')[0]}
+    `${ideaSystem(people).replace(/Reply with JSON only:[\s\S]*?\n(kind:)/, '$1')}
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
-Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","place":"searchable place or null","stay":"stay name or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"to bring or buy","qty":"or null","category":"food|gear|dogs|other"}]}]}`,
+Work out each idea fully, as described above (details, needs, duration, cost).
+Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"searchable place or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}]}`,
     text,
   );
   const out = [];
@@ -219,8 +236,8 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
     const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
     out.push({
       kind: ['activity', 'restaurant', 'food'].includes(i.kind) ? i.kind : 'activity',
-      title: String(i.title).slice(0, 80), description: i.description || '', url: null, place: i.place || null,
-      lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: null, cost: null,
+      title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: i.place || null,
+      lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
       needs: cleanNeeds(i.needs),
     });

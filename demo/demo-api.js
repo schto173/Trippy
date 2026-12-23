@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v5';
+  const KEY = 'trip-demo-v6';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -35,7 +35,7 @@
     const c = idea(3, { title: 'Triberg waterfalls', description: 'Germany\'s highest waterfalls, lit up in the evening. Cuckoo clock shops next door.', place: 'Triberg, Germany', lat: 48.131, lng: 8.231, stay_id: 1, duration: '1.5 h', cost: '8 €/person', dogs: 'yes' });
     const d = idea(4, { kind: 'restaurant', title: 'Ferme-auberge dinner', description: 'Munster cheese, tourte and blueberry tart in a mountain farm. Book ahead.', place: 'Hohneck, France', lat: 48.039, lng: 7.013, stay_id: 2, cost: '~30 €/person', dogs: 'unknown' });
     const e = idea(1, { title: 'Colmar Christmas market', description: 'Old town with canals, still decorated after Christmas. Busy, so go early.', place: 'Colmar, France', lat: 48.079, lng: 7.358, stay_id: 2, duration: 'half day', cost: 'free', dogs: 'yes', weather: 'dry' });
-    const f = idea(4, { kind: 'food', title: 'Raclette night', description: 'Cook at home: raclette with potatoes, ham and pickles.', place: null, lat: null, lng: null, stay_id: null, cost: '~12 €/person' });
+    const f = idea(4, { kind: 'food', title: 'Raclette night', description: 'Melted cheese over potatoes, everyone at the table for hours.', details: 'Serves 4 · about 30 min\n1. Boil the small potatoes in their skins, 20 min.\n2. Heat up the raclette grill.\n3. Put cold cuts, pickles and onions on the table.\n4. Everyone melts their own cheese over the potatoes.', place: null, lat: null, lng: null, stay_id: null, duration: '30 min', cost: '~12 €/person' });
     const g = idea(2, { title: 'Snowshoe hike Hohneck', description: 'Guided snowshoe tour with view over the Alsace plain. Dogs not allowed on the tour.', place: 'Hohneck, France', lat: 48.039, lng: 7.013, stay_id: 2, duration: '3 h', cost: '25 €/person', dogs: 'no', weather: 'snow' });
     const v = (i, m, val, star = 0) => { const x = st.votes.find(y => y.idea_id === i && y.member_id === m); x ? Object.assign(x, { value: val, star }) : st.votes.push({ idea_id: i, member_id: m, value: val, star }); };
     v(b, 3, 1); v(b, 4, 1, 1); v(a, 2, 1, 1); v(a, 3, 1); v(c, 1, 1); v(d, 1, 1, 1); v(d, 2, 1); v(e, 3, -1); v(f, 2, 1); v(f, 3, 1);
@@ -97,6 +97,37 @@
   }
 
   // ---- fake AI ----
+  // The preview can't reach GLM, so it knows a handful of dishes. On the real server GLM writes a recipe for anything.
+  const DISHES = [
+    [/chili/, 'Chili con carne night', 'A hearty one-pot chili that warms everyone up after a cold day outside.', '50 min', '~15 € total',
+      ['Fry 2 diced onions and 2 garlic cloves until soft.', 'Brown 750 g minced beef.', 'Stir in tomato paste, cumin, paprika and chili flakes for 1 min.', 'Add the chopped tomatoes, kidney beans and corn.', 'Simmer 25-30 min, season with salt and a pinch of sugar.', 'Serve with rice, sour cream and grated cheese.'],
+      [['Minced beef', '750 g'], ['Onions', '2'], ['Garlic', '2 cloves'], ['Chopped tomatoes', '2 cans'], ['Kidney beans', '1 can'], ['Corn', '1 can'], ['Tomato paste', '1 small tube'], ['Cumin & paprika', '1 tbsp each'], ['Chili flakes', '1 tsp'], ['Rice', '300 g'], ['Sour cream', '200 g'], ['Grated cheese', '150 g']]],
+    [/raclette/, 'Raclette night', 'Melted cheese over potatoes, everyone at the table for hours.', '30 min', '~12 €/person',
+      ['Boil the small potatoes in their skins, 20 min.', 'Heat up the raclette grill.', 'Put cold cuts, pickles and onions on the table.', 'Everyone melts their own cheese and pours it over the potatoes.'],
+      [['Raclette cheese', '1 kg'], ['Small potatoes', '1.5 kg'], ['Ham & salami', '400 g'], ['Cornichons', '1 jar'], ['Pearl onions', '1 jar'], ['Raclette grill', '1']]],
+    [/fondue/, 'Cheese fondue evening', 'Classic Swiss fondue, perfect after a snowy day.', '30 min', '~12 €/person',
+      ['Rub the pot with garlic.', 'Warm the white wine, melt in the grated cheese while stirring.', 'Add kirsch and cornstarch, stir until smooth.', 'Serve with bread cubes on the burner.'],
+      [['Gruyère', '400 g'], ['Vacherin', '400 g'], ['Dry white wine', '300 ml'], ['Garlic', '1 clove'], ['Kirsch', 'small bottle'], ['Cornstarch', '1 tbsp'], ['Baguettes', '3'], ['Fondue set', '1']]],
+    [/tartiflette/, 'Tartiflette', 'Savoyard potato gratin with reblochon, very cosy.', '1 h', '~20 € total',
+      ['Boil and slice 1.2 kg potatoes.', 'Fry lardons and onions.', 'Layer potatoes, lardons, onions and a splash of cream in a dish.', 'Top with the halved reblochon, bake 25 min at 200 °C.'],
+      [['Potatoes', '1.2 kg'], ['Reblochon', '1 whole'], ['Lardons', '250 g'], ['Onions', '2'], ['Cream', '200 ml'], ['Green salad', '1 head']]],
+    [/pasta|spaghetti|bolognese/, 'Pasta night', 'Quick and easy, good for an arrival evening.', '30 min', '~10 € total',
+      ['Fry onion and garlic, add the passata and simmer 15 min.', 'Cook the pasta.', 'Mix, top with parmesan.'],
+      [['Pasta', '500 g'], ['Passata', '2 jars'], ['Onion', '1'], ['Garlic', '2 cloves'], ['Parmesan', '150 g'], ['Salad', '1 head']]],
+    [/flammkuchen|tarte flamb/, 'Flammkuchen', 'Alsatian thin tart with cream, onions and lardons.', '30 min', '~12 € total',
+      ['Roll out the dough on baking paper.', 'Spread crème fraîche, add onion rings and lardons.', 'Bake 12 min at 250 °C.'],
+      [['Flammkuchen dough', '3 packs'], ['Crème fraîche', '400 g'], ['Lardons', '300 g'], ['Onions', '3']]],
+    [/pancake|crêpe|crepe/, 'Pancake breakfast', 'Slow breakfast with pancakes.', '30 min', '~8 € total',
+      ['Whisk flour, eggs, milk and a pinch of salt.', 'Fry thin pancakes in butter.', 'Serve with jam, sugar or Nutella.'],
+      [['Flour', '400 g'], ['Eggs', '6'], ['Milk', '1 l'], ['Butter', '100 g'], ['Jam / Nutella', '1 jar']]],
+  ];
+  const ACTS = [
+    [/sled|rodel|luge/, 'Park at the lift, rent sledges at the valley station if you have none.\nGo early, runs get busy after noon.\nKeep the dogs on a leash near the run.', [['Sledges', '2', 'gear'], ['Dog towels', '4', 'dogs'], ['Thermos with tea', '1', 'gear']]],
+    [/walk|hike|lake|wander|see/, 'Flat loop, about 1.5-2 h.\nParking at the lake, paid.\nCafés on the way, dogs welcome on terraces.', [['Thermos with tea', '1', 'gear'], ['Dog leashes & poop bags', null, 'dogs'], ['Snacks', null, 'food']]],
+    [/snowshoe|ski/, 'Book a guide or rent snowshoes at the station.\nCheck the snow report the day before.', [['Snacks for the trail', null, 'food'], ['Thermos with tea', '1', 'gear']]],
+    [/market|christmas|old town|colmar|strasbourg/, 'Park outside the old town, walk in.\nGo before 11:00, it gets crowded.\nDogs ok, but busy streets.', [['Shopping bags', '2', 'other']]],
+    [/therm|spa|bath|sauna/, 'Book online to skip the queue.\nSauna areas are usually textile-free.\nNo dogs: someone stays home or take turns.', [['Swimsuits', 'everyone', 'gear'], ['Bathrobes or big towels', null, 'gear'], ['Flip-flops', null, 'gear']]],
+  ];
   const title = t => t.replace(/https?:\/\/\S+/g, '').replace(/[?!.]+$/, '').trim().replace(/^./, c => c.toUpperCase()).slice(0, 60);
   function fakeIdea({ text = '' }) {
     const url = text.match(/https?:\/\/\S+/)?.[0] || null;
@@ -105,9 +136,17 @@
     const g = geo(t) || (url && geo(url));
     const near = g ? (g.lng < 7.5 ? 2 : 1) : null;
     const place = Object.keys(P).find(n => t.includes(n) || (url || '').toLowerCase().includes(n));
+    const dish = DISHES.find(([re]) => re.test(t));
+    if (dish || kind === 'food') {
+      if (!dish) return { kind: 'food', title: title(text), description: 'Preview only: the simulated AI knows a few dishes (chili, raclette, fondue, tartiflette, pasta, flammkuchen, pancakes). On your server GLM writes the recipe for any dish.', details: null, url: null, place: null, lat: null, lng: null, stay_id: null, duration: null, cost: null, dogs: 'unknown', weather: 'any', needs: [] };
+      const [, ttl, desc, dur, cost, steps, ing] = dish;
+      return { kind: 'food', title: ttl, description: desc, details: `Serves 4 · about ${dur}\n${steps.map((x, n) => `${n + 1}. ${x}`).join('\n')}`, url: null, place: null, lat: null, lng: null, stay_id: null, duration: dur, cost, dogs: 'unknown', weather: 'any', needs: ing.map(([item, qty]) => ({ item, qty, category: /grill|set/i.test(item) ? 'gear' : 'food' })) };
+    }
+    const act = ACTS.find(([re]) => re.test(t));
     return {
+      details: act ? act[1] : null,
       kind, title: title(text) || (place ? `Visit ${place[0].toUpperCase() + place.slice(1)}` : 'New idea from link'),
-      description: url ? 'Summary of the linked page would appear here (preview uses sample AI).' : 'Tidied up from your note (preview uses sample AI).',
+      description: url ? 'Preview only: on your server GLM reads the linked page and summarises it here.' : act ? 'Worked out by the simulated preview AI. On your server GLM does this for anything.' : 'Preview only: the simulated AI knows just a few kinds of activity. On your server GLM works out any idea.',
       url, place: place ? `${place[0].toUpperCase() + place.slice(1)}` : null, lat: g?.lat ?? null, lng: g?.lng ?? null, stay_id: near,
       duration: /walk|hike|sled|ski/.test(t) ? '2-3 h' : null, cost: null,
       dogs: /no dogs|dogs not/.test(t) ? 'no' : /dog|hund|chien/.test(t) ? 'yes' : 'unknown',
@@ -116,8 +155,11 @@
     };
   }
   function fakeNeeds(t, kind) {
-    for (const [re, list] of NEEDS) if (re.test(t)) return list.map(([item, qty, category]) => ({ item, qty, category }));
-    return kind === 'restaurant' ? [] : [{ item: 'Warm layers', qty: null, category: 'gear' }];
+    const dish = DISHES.find(([re]) => re.test(t));
+    if (dish) return dish[6].map(([item, qty]) => ({ item, qty, category: /grill|set/i.test(item) ? 'gear' : 'food' }));
+    const act = ACTS.find(([re]) => re.test(t));
+    if (act) return act[2].map(([item, qty, category]) => ({ item, qty, category }));
+    return []; // unknown in the preview: better nothing than nonsense
   }
   const RECIPES = {
     raclette: [['Raclette cheese', '1 kg'], ['Small potatoes', '1.5 kg'], ['Ham & salami', '400 g'], ['Cornichons', '1 jar'], ['Pearl onions', '1 jar'], ['White wine', '2 bottles']],

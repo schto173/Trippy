@@ -123,12 +123,14 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
       if (m) { url = m[0]; text = text.replace(m[0], '').trim(); }
     }
     if (!url && !text) throw new Error('Paste a link or say something');
-    return ai.extractIdea({ url, text, stays: db.state().stays });
+    const st = db.state();
+    return ai.extractIdea({ url, text, stays: st.stays, people: st.members.length || 4 });
   }));
   app.post('/api/ai/brainstorm', wrap(async req => {
     const text = String(req.body?.text || '').trim();
     if (!text) throw new Error('Say or type something first');
-    return { ideas: await ai.brainstorm({ text, stays: db.state().stays }) };
+    const st = db.state();
+    return { ideas: await ai.brainstorm({ text, stays: st.stays, people: st.members.length || 4 }) };
   }));
   app.post('/api/ai/bring-from-plan', wrap(async () => {
     const s = db.state();
