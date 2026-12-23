@@ -341,3 +341,8 @@ html.easy .navbtn { min-height: 4.5rem; font-size: 1.3rem; }
 .idetails .dtext { margin: 0.4rem 0 0.6rem; font-size: 0.95rem; line-height: 1.5; }
 html.easy .idetails { border: 2px solid #000; background: #fff; }
 html.easy .idetails .dtext { font-size: 1.05rem; }
+.slot.meal-slot { padding: 0.45rem 0; }
+.slot.meal-slot .slot-label { color: var(--ember); }
+.slot.meal-slot .slot-label .ic { color: var(--ember); }
+.slot.meal-slot .free { min-height: 2.5rem; border-color: var(--ember-soft); }
+html.easy .slot.meal-slot .slot-label { color: #000; }

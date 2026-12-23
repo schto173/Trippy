@@ -78,19 +78,3 @@ test('idea needs become linked bring items; delete keeps claimed ones', () => {
   s = db.state();
   assert.deepEqual(s.bring.map(b => [b.item, b.idea_id]), [['Sledges', null]]);
 });
-
-
-test('old slots migrate to morning / afternoon / evening', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
-  const fs = await import('node:fs');
-  const path = '/tmp/trip-migrate-test.db';
-  fs.rmSync(path, { force: true });
-  const first = openDb(path);
-  const m = first.join('Tom');
-  for (const slot of ['breakfast', 'lunch', 'dinner', 'morning']) first.addSchedule(m.id, { date: '2026-12-28', slot, title: slot });
-  first.db.close();
-  const again = openDb(path);
-  assert.deepEqual(again.state().schedule.map(x => x.slot).sort(), ['afternoon', 'evening', 'morning', 'morning']);
-  again.db.close();
-  void DatabaseSync;
-});

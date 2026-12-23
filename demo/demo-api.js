@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v6';
+  const KEY = 'trip-demo-v7';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -41,10 +41,12 @@
     v(b, 3, 1); v(b, 4, 1, 1); v(a, 2, 1, 1); v(a, 3, 1); v(c, 1, 1); v(d, 1, 1, 1); v(d, 2, 1); v(e, 3, -1); v(f, 2, 1); v(f, 3, 1);
     const s = (o) => st.schedule.push({ id: ++st.seq, idea_id: null, note: null, cook_id: null, participants: [], ...o });
     s({ date: day(5), slot: 'afternoon', kind: 'travel', title: 'Drive to Hinterzarten', note: 'Key box code in the group chat' });
-    s({ date: day(5), slot: 'evening', kind: 'meal', title: 'Cook: pasta (easy first night)', cook_id: 2 });
+    s({ date: day(5), slot: 'dinner', kind: 'meal', title: 'Cook: pasta (easy first night)', cook_id: 2 });
     s({ date: day(6), slot: 'morning', kind: 'activity', title: 'Lake Titisee winter walk', idea_id: b, participants: [] });
     s({ date: day(6), slot: 'afternoon', kind: 'downtime', title: 'Sauna & nap' });
-    s({ date: day(6), slot: 'evening', kind: 'meal', title: 'Cook: Raclette night', idea_id: f, cook_id: 1 });
+    s({ date: day(6), slot: 'breakfast', kind: 'meal', title: 'Breakfast at the house' });
+    s({ date: day(6), slot: 'lunch', kind: 'meal', title: 'Picnic lunch at the lake' });
+    s({ date: day(6), slot: 'dinner', kind: 'meal', title: 'Cook: Raclette night', idea_id: f, cook_id: 1 });
     s({ date: day(7), slot: 'afternoon', kind: 'activity', title: 'Sledging at Feldberg', idea_id: a, note: 'Leave 13:00, bring dog towels' });
     const bring = (item, qty, category, assignee_id, done = 0, note = null, idea_id = null) => st.bring.push({ id: ++st.seq, item, qty, category, assignee_id, done, note, idea_id });
     bring('Raclette machine', null, 'gear', 1, 0, null, f); bring('Raclette cheese', '1 kg', 'food', 1, 0, null, f); bring('Small potatoes', '1.5 kg', 'food', 4, 1, null, f); bring('Cornichons', '1 jar', 'food', null, 0, null, f);
@@ -195,10 +197,13 @@
     const acts = pool.filter(i => i.kind === 'activity'), eats = pool.filter(i => i.kind !== 'activity');
     const out = [];
     const add = (slot, o) => { if (!taken.has(slot)) out.push({ date, slot, note: null, idea_id: null, ...o }); };
+    add('breakfast', { kind: 'meal', title: 'Breakfast at the house' });
     if (acts[0]) add('morning', { kind: 'activity', title: acts[0].title, idea_id: acts[0].id, note: 'Top voted for this stay' });
+    add('lunch', { kind: 'meal', title: 'Picnic lunch on the way' });
     if (acts[1]) add('afternoon', { kind: 'activity', title: acts[1].title, idea_id: acts[1].id });
     else add('afternoon', { kind: 'downtime', title: 'Free time: nap, books, dog walk' });
-    add('evening', eats[0] ? { kind: 'meal', title: eats[0].kind === 'restaurant' ? eats[0].title : `Cook: ${eats[0].title}`, idea_id: eats[0].id } : { kind: 'meal', title: 'Cook: chili, then board games' });
+    add('dinner', eats[0] ? { kind: 'meal', title: eats[0].kind === 'restaurant' ? eats[0].title : `Cook: ${eats[0].title}`, idea_id: eats[0].id } : { kind: 'meal', title: 'Cook: chili con carne' });
+    add('evening', { kind: 'downtime', title: 'Board games by the fire' });
     return out;
   }
 
@@ -237,7 +242,7 @@
       let d = null;
       if (/tomorrow|morgen|demain/.test(t)) d = day(Math.max(5, days.indexOf(viewDay) + 6));
       for (const [k, n] of names.entries()) if (t.includes(n)) d = days.find(x => new Date(x + 'T12:00').getDay() === k);
-      const slot = /morning/.test(t) ? 'morning' : /evening|night|dinner/.test(t) ? 'evening' : /afternoon/.test(t) ? 'afternoon' : null;
+      const slot = /breakfast|brunch/.test(t) ? 'breakfast' : /lunch/.test(t) ? 'lunch' : /dinner|supper/.test(t) ? 'dinner' : /morning/.test(t) ? 'morning' : /evening|night/.test(t) ? 'evening' : /afternoon/.test(t) ? 'afternoon' : null;
       return { date: d, slot };
     };
     const me = 1;

@@ -50,7 +50,6 @@ export function openDb(path = ':memory:') {
   db.exec(SCHEMA);
   // migrations
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'details')) db.exec('ALTER TABLE ideas ADD COLUMN details TEXT');
-  db.exec("UPDATE schedule SET slot = 'morning' WHERE slot = 'breakfast'; UPDATE schedule SET slot = 'afternoon' WHERE slot = 'lunch'; UPDATE schedule SET slot = 'evening' WHERE slot = 'dinner';");
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Black Forest & Vosges');

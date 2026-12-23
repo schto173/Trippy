@@ -286,7 +286,8 @@ export async function shoppingList({ dish, people = 4 }) {
   return (ai.items || []).filter(i => i?.item).map(i => ({ item: String(i.item).slice(0, 80), qty: i.qty ? String(i.qty).slice(0, 40) : null }));
 }
 
-export const SLOTS = ['morning', 'afternoon', 'evening'];
+export const SLOTS = ['breakfast', 'morning', 'lunch', 'afternoon', 'dinner', 'evening'];
+export const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner'];
 
 /** Propose a day: fills empty slots from top-voted, not-yet-scheduled ideas of the stay for that date. */
 export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] }) {
@@ -302,7 +303,7 @@ export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] 
     `You plan one relaxed winter holiday day for 4 friends with 2 dogs. Prefer high scores, keep driving short, include downtime.
 Slots: ${SLOTS.join(', ')}. Do not use slots that are already taken. Reply with JSON only:
 {"items":[{"slot":"slot","kind":"activity|downtime|meal","title":"short","idea_id":number or null,"note":"short tip or null"}]}
-A meal goes in the slot it happens in (dinner = evening), kind "meal", title like "Cook: chili" or a restaurant idea. Max one item per free slot.`,
+breakfast, lunch and dinner are meal slots: kind "meal", title like "Cook: chili", "Picnic lunch" or a restaurant idea. morning, afternoon and evening are for activities or downtime. Max one item per free slot.`,
     `Date: ${date}\nStay: ${stay?.name || 'unknown'}\nAlready planned:\n${taken.join('\n') || '(nothing)'}\nIdeas:\n${candidates.join('\n') || '(none)'}`,
   );
   const takenSlots = new Set(schedule.filter(s => s.date === date).map(s => s.slot));
@@ -333,7 +334,7 @@ export async function planTips({ stays = [], ideas = [], schedule = [], weather 
   });
   const unplanned = ideas.filter(i => !i.archived && !schedule.some(x => x.idea_id === i.id)).slice(0, 10).map(i => `${i.title} (${i.score} pts)`);
   const ai = await glmJson(
-    `You quietly check a group trip plan (4 friends, 2 dogs, winter, self-catering) for problems: outdoor plans on rainy slots when a drier day exists, a day that is too packed, long drives, an activity planned near the wrong stay, no dinner plan on a day, dogs not allowed with nobody minding them, things that clash. Be relaxed: only mention real issues.
+    `You quietly check a group trip plan (4 friends, 2 dogs, winter, self-catering) for problems: outdoor plans on rainy slots when a drier day exists, a day that is too packed, long drives, an activity planned near the wrong stay, a day with no dinner plan, dogs not allowed with nobody minding them, things that clash. Be relaxed: only mention real issues.
 Reply with JSON only: {"tips":[{"text":"one short friendly sentence"}]} with 0 to 2 tips. An empty list is a good answer.`,
     `Stays: ${stays.map(s => `${s.name} ${s.start_date}→${s.end_date}`).join('; ')}\nPlan:\n${plan.join('\n')}\nNot planned yet: ${unplanned.join(', ') || 'none'}`,
   );
@@ -420,7 +421,7 @@ Actions (JSON objects with "type"):
 - vote {idea_id, value: 1 like | -1 dislike | 0 clear}; star {idea_id} (the user's must-do)
 - claim {bring_id} (user brings it); unclaim {bring_id}; done {bring_id} (packed / bought)
 - add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine}
-- plan {date, slot: morning|afternoon|evening, idea_id or null, title, kind: activity|meal|downtime}
+- plan {date, slot: breakfast|morning|lunch|afternoon|dinner|evening, idea_id or null, title, kind: activity|meal|downtime} (breakfast, lunch, dinner are meals)
 - move {schedule_id, date?, slot?}; remove {schedule_id}
 - add_idea {title, description, kind: activity|restaurant|food}
 - read {what: day|next|ideas|bring, date?}; navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, date?}

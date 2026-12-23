@@ -18,7 +18,7 @@ function majority(kinds) {
   return Object.keys(n).sort((a, b) => n[b] - n[a] || RANK[b] - RANK[a])[0] || null;
 }
 
-const SLOT_HOURS = { morning: [8, 12], afternoon: [12, 17], evening: [17, 22] };
+const SLOT_HOURS = { breakfast: [7, 10], morning: [9, 12], lunch: [12, 14], afternoon: [13, 17], dinner: [18, 20], evening: [19, 23] };
 
 /** Open-Meteo response -> { 'YYYY-MM-DD': { day, morning, afternoon, evening } } */
 export function parseForecast(json) {
