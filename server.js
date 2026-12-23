@@ -88,19 +88,25 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   }));
 
   app.put('/api/me', wrap(req => { db.setEmoji(req.me.id, req.body?.emoji); notify(); }));
-  app.get('/api/links', wrap(() => db.links()));
+  // an admin's link would hand out admin rights, so only they and other admins see it
+  app.get('/api/links', wrap(req => db.links().filter(m => req.me.admin || !m.admin || m.id === req.me.id).map(({ admin, ...m }) => m)));
 
   // whoever knows the admin password adds people; they get in by their link
   const digest = v => crypto.createHash('sha256').update(String(v)).digest();
   const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
   const requireAdmin = async req => {
+    if (req.me.admin) return; // the password is only needed once
     if (!adminPassword) fail(403, 'No admin password is set on the server');
     if (!crypto.timingSafeEqual(digest(req.body?.admin_password || ''), digest(adminPassword))) {
       await new Promise(r => setTimeout(r, 800)); // slow guessing down
       fail(403, 'Wrong admin password');
     }
   };
-  app.post('/api/admin/check', wrap(requireAdmin));
+  app.post('/api/admin/check', wrap(async req => {
+    await requireAdmin(req);
+    db.makeAdmin(req.me.id);
+    notify();
+  }));
   app.post('/api/admin/group', wrap(async req => {
     await requireAdmin(req);
     const [first, ...rest] = (Array.isArray(req.body.member_ids) ? req.body.member_ids : []).map(Number);

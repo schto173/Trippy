@@ -1487,10 +1487,8 @@ function bringForm(b = {}) {
   });
 }
 
-// kept for this visit only, so it is typed once
-let adminPw = '';
 async function adminSheet() {
-  if (!adminPw) return adminLogin();
+  if (!me()?.admin) return adminLogin();
   const groupOf = m => groupIds(S.members, m.id).slice(1).map(id => member(id)?.name).join(', ');
   sheet(`
     <h2>People and groups</h2>
@@ -1506,7 +1504,7 @@ async function adminSheet() {
     <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-save">Add</button></div>
   `, el => {
     const admin = async (path, body, done) => {
-      try { await api('POST', path, { admin_password: adminPw, ...body }); } catch (e) { return toast(e.message, true); }
+      try { await api('POST', path, body); } catch (e) { return toast(e.message, true); }
       await refresh({ force: true });
       toast(done);
       adminSheet();
@@ -1533,15 +1531,17 @@ async function adminSheet() {
 
 function adminLogin() {
   sheet(`
-    <h2>Admin</h2>
+    <h2>Become admin</h2>
+    <p class="muted">Enter the password once. From then on you can add, group and remove people.</p>
     <label for="a-pw">Admin password</label><input id="a-pw" type="password" autocomplete="current-password">
-    <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-go">Open</button></div>
+    <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-go">Make me admin</button></div>
   `, el => {
     $('#a-back', el).onclick = settingsSheet;
     $('#a-go', el).onclick = async () => {
       const pw = $('#a-pw', el).value;
       try { await api('POST', '/api/admin/check', { admin_password: pw }); } catch (e) { return toast(e.message, true); }
-      adminPw = pw;
+      await refresh({ force: true });
+      toast('You are admin now');
       adminSheet();
     };
     $('#a-pw', el).onkeydown = e => { if (e.key === 'Enter') $('#a-go', el).click(); };
@@ -1634,7 +1634,7 @@ function settingsSheet() {
     <div class="section-title">${icon('link')} Re-join links</div>
     <p class="muted">For a new phone or after logging out. Whoever opens a link is that person, so send it only to them.</p>
     <div class="card" id="t-links" style="padding:0.25rem 0.9rem"><p class="muted">Loading…</p></div>
-    <button class="btn light block" id="t-addperson">${icon('users')} Admin: people and groups</button>
+    <button class="btn light block" id="t-addperson">${icon('users')} ${m?.admin ? 'People and groups' : 'Become admin'}</button>
     <button class="btn light block" id="t-install" style="margin-top:0.5rem">${icon('home')} Install the app on this phone</button>
     ${DEMO ? '<button class="btn light block" id="demo-reset">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
     ${S.schedule.length ? '' : `<button class="btn ghost block" id="t-redo" style="margin-top:0.5rem">${icon('sparkle')} Run the trip setup again</button>`}

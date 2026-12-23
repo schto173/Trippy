@@ -90,6 +90,7 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'team')) db.exec('ALTER TABLE members ADD COLUMN team INTEGER');
   // existing people chose their animal when they joined
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'picked')) db.exec('ALTER TABLE members ADD COLUMN picked INTEGER DEFAULT 1');
+  if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -125,7 +126,8 @@ export function openDb(path = ':memory:') {
       const id = insert('members', { name, emoji: emoji || '🙂', token, picked: emoji ? 1 : 0 });
       return db.prepare('SELECT * FROM members WHERE id = ?').get(id);
     },
-    links: () => db.prepare('SELECT id, name, emoji, token FROM members ORDER BY id').all(),
+    links: () => db.prepare('SELECT id, name, emoji, admin, token FROM members ORDER BY id').all(),
+    makeAdmin: id => db.prepare('UPDATE members SET admin = 1 WHERE id = ?').run(id),
     setEmoji: (id, emoji) => db.prepare('UPDATE members SET emoji = ?, picked = 1 WHERE id = ?').run(String(emoji || '🙂').slice(0, 8), id),
     memberByToken: token => (token ? db.prepare('SELECT * FROM members WHERE token = ?').get(token) : undefined),
     checkin(memberId, { text, lat, lng }) {
@@ -294,7 +296,7 @@ export function openDb(path = ':memory:') {
         })(),
         ai_tips: JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get('ai_tips')?.value || '[]'),
         stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
-        members: db.prepare('SELECT id, name, emoji, picked, team, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
+        members: db.prepare('SELECT id, name, emoji, picked, admin, team, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
         ideas,
         schedule: db.prepare('SELECT * FROM schedule ORDER BY date, id').all()
           .map(s => ({ ...s, participants: JSON.parse(s.participants || '[]') })),

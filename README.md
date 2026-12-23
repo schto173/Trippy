@@ -42,10 +42,10 @@ Optional: **⋯ → Find a photo** on an idea. It comes from the linked page or 
 **Bring → Who do you pack with?** puts people (a family, a couple) in one group: what one of them says they bring shows for all as "we bring". Voting stays per person. Items are either **one for all** or **each person** (on everyone's own list once, however many activities need it).
 
 ### Re-join links
-**⚙ → Re-join links**: every member can send their own or anyone else's link. Opening it signs that phone in as that person, without the trip code, so send it only to them.
+**⚙ → Re-join links**: every member can send their own or anyone else's link. An admin's link is only shown to admins. Opening it signs that phone in as that person, without the trip code, so send it only to them.
 
 ### Admin and installing
-Set `ADMIN_PASSWORD` in `.env`; with it, **⚙ → Admin** adds people (then send them their link), puts them into groups and removes them. People with a link need no password or trip code. **⚙ → Install the app on this phone** puts it on the home screen.
+Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and you stay admin. **⚙ → People and groups** then adds people (then send them their link), puts them into groups and removes them. People with a link need no password or trip code. **⚙ → Install the app on this phone** puts it on the home screen.
 
 ### Parking
 Optional per idea (**⋯ → Edit → Parking**: a name or a Google Maps link). When set, **Go**, **Navigate** and "go there" lead to the parking. Komoot routes fill it in by themselves.

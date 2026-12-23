@@ -51,3 +51,16 @@ test('the admin makes groups and removes people; their link stops and their thin
   assert.deepEqual(s.members.map(m => [m.name, m.team]), [['Ann', null], ['Cleo', null]]);
   assert.deepEqual([s.bring[0].assignee_id, s.ideas[0].created_by, s.ideas[0].votes], [null, null, []]);
 }));
+
+test('the password is entered once: that person stays admin; their link is hidden from others', () => run({ adminPassword: 'boss' }, async (post, url) => {
+  const join = async name => (await post('/api/join', { code: 'c', name })).data;
+  const [ann, ben] = [await join('Ann'), await join('Ben')];
+  const get = async (path, token) => (await fetch(url + path, { headers: { 'x-token': token } })).json();
+  assert.equal((await post('/api/members', { name: 'Cleo' }, ann.token)).status, 403);
+  assert.equal((await post('/api/admin/check', { admin_password: 'boss' }, ann.token)).status, 200);
+  assert.equal((await post('/api/members', { name: 'Cleo' }, ann.token)).status, 200);
+  assert.equal((await post('/api/members', { name: 'Dan' }, ben.token)).status, 403);
+  assert.deepEqual((await get('/api/state', ben.token)).members.map(m => m.admin), [1, 0, 0]);
+  assert.deepEqual((await get('/api/links', ben.token)).map(m => m.name), ['Ben', 'Cleo']);
+  assert.deepEqual((await get('/api/links', ann.token)).map(m => m.name), ['Ann', 'Ben', 'Cleo']);
+}));
