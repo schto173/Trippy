@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { komootRoute } from './public/komoot.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS bring (
   assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
 );`;
 
-const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
+const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
@@ -50,6 +51,7 @@ export function openDb(path = ':memory:') {
   db.exec(SCHEMA);
   // migrations
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'details')) db.exec('ALTER TABLE ideas ADD COLUMN details TEXT');
+  if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'route_url')) db.exec('ALTER TABLE ideas ADD COLUMN route_url TEXT');
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -113,6 +115,7 @@ export function openDb(path = ':memory:') {
     /** data.needs (optional): [{item, qty, category}] saved as bring items linked to the idea. */
     addIdea(memberId, data) {
       const d = pick(data, IDEA_FIELDS);
+      if (!d.route_url) d.route_url = komootRoute(d.url)?.url ?? null;
       if (!d.title) throw new Error('title required');
       const id = insert('ideas', { ...d, created_by: memberId });
       for (const n of Array.isArray(data.needs) ? data.needs.slice(0, 30) : []) {

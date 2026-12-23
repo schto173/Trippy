@@ -35,6 +35,9 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 
 **Live**: every change reaches everyone's phone within a second (Server-Sent Events). If two people claim the same item, only the first gets it.
 
+### Komoot
+Hikes get **Find on Komoot** and **Add route link**. Paste a tour link from Komoot (Share → copy link) and the route map shows in the app, with a button to open it in Komoot. Private tours need the share link. Komoot has no public API, so routes are not imported or searched by the app.
+
 ## Deploy (Docker + Traefik)
 
 ```sh

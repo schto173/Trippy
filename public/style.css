@@ -360,3 +360,6 @@ body:has(.setup) { padding-bottom: 0; }
 .setup > p { margin: 0 0 1rem; }
 .setup .compose textarea { min-height: 9rem; }
 body:has(.setup) { padding-bottom: 0; }
+
+iframe.komoot { width: 100%; height: min(62vh, 34rem); border: 0; border-radius: 0.75rem; margin-bottom: 0.75rem; background: #fff; }
+a.navbtn + a.navbtn { margin-top: 0.5rem; }

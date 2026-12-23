@@ -1,5 +1,6 @@
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
+import { komootRoute, isHike, komootFind } from './komoot.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -519,8 +520,9 @@ function ideaCard(i, n, isScheduled) {
       ${needsBlock(i)}
       <div class="row wrap" style="margin-top:0.35rem;font-size:0.9rem">
         ${i.place || i.lat != null ? `<a href="${gmaps(i.lat, i.lng, i.place)}" target="_blank" rel="noopener">${icon('pin')} ${esc(i.place || 'Map')}</a>` : ''}
-        ${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Link</a>` : ''}
+        ${i.url && i.url !== i.route_url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Link</a>` : ''}
       </div>
+      ${routeBlock(i)}
       <div class="votebar">
         <button class="vote ${v.value > 0 ? 'on' : ''}" data-vote="${i.id}" data-v="1" aria-pressed="${v.value > 0}" aria-label="I like it">${icon('up')}${lbl('Yes')}</button>
         <button class="vote no ${v.value < 0 ? 'on' : ''}" data-vote="${i.id}" data-v="-1" aria-pressed="${v.value < 0}" aria-label="Not for me">${icon('down')}${lbl('No')}</button>
@@ -531,6 +533,52 @@ function ideaCard(i, n, isScheduled) {
         ${easy ? '' : `<span class="voters" aria-label="Votes">${voters}</span>`}
       </div>
     </article>`;
+}
+
+/** Komoot route of an idea: show it, or for a hike without one, find and add one. */
+function routeBlock(i) {
+  if (komootRoute(i.route_url)) return `<button class="btn light block" style="margin-top:0.5rem" data-route="${i.id}">${icon('hike')} Komoot route</button>`;
+  if (!isHike(i)) return '';
+  const home = i.lat != null ? i : stay(i.stay_id) || S.stays[0];
+  return `<div class="row wrap" style="margin-top:0.5rem">
+    ${home?.lat != null ? `<a class="btn small light grow" href="${komootFind(home.lat, home.lng, i.place || home.name)}" target="_blank" rel="noopener">${icon('hike')} Find on Komoot</a>` : ''}
+    <button class="btn small ghost grow" data-route-add="${i.id}">${icon('add')} Add route link</button>
+  </div>`;
+}
+
+const routeLink = (i, cls = 'btn small light', label = 'Route') => {
+  const r = komootRoute(i?.route_url);
+  return r ? `<a class="${cls}" href="${esc(r.url)}" target="_blank" rel="noopener" aria-label="Open the route for ${esc(i.title)} in Komoot">${icon('hike')} ${label}</a>` : '';
+};
+
+function routeSheet(i) {
+  const r = komootRoute(i.route_url);
+  if (!r) return routeForm(i);
+  sheet(`
+    <h2>${esc(i.title)}</h2>
+    ${r.embed && !DEMO ? `<iframe class="komoot" src="${esc(r.embed)}" title="Komoot map of the route" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+      <p class="muted">Map empty? The tour is private: share it from Komoot and paste that link.</p>`
+    : `<p class="muted">${DEMO ? 'The preview cannot load the Komoot map. On your server it shows here.' : 'This kind of link can only be opened in Komoot.'}</p>`}
+    ${routeLink(i, 'btn ember navbtn', 'Open in Komoot')}
+    <div class="actions"><button class="btn ghost" id="r-change">Change link</button><button class="btn light" data-close>Close</button></div>
+  `, el => { $('#r-change', el).onclick = () => routeForm(i); });
+}
+
+function routeForm(i) {
+  sheet(`
+    <h2>Komoot route</h2>
+    <p class="muted">In Komoot: open the tour, tap Share, copy the link and paste it here.</p>
+    <label for="r-url">Link</label><input id="r-url" value="${esc(i.route_url)}" placeholder="https://www.komoot.com/tour/…">
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="r-save">Save</button></div>
+  `, (el, close) => {
+    $('#r-save', el).onclick = async () => {
+      const v = $('#r-url', el).value.trim();
+      const r = komootRoute(v);
+      if (v && !r) return toast('That is not a Komoot tour link');
+      await act(() => api('PATCH', `/api/ideas/${i.id}`, { route_url: r?.url || '' }), v ? 'Route added' : 'Route removed');
+      close();
+    };
+  });
 }
 
 function needsBlock(i) {
@@ -821,8 +869,9 @@ function planItem(x) {
     </div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
-    ${where ? `<div class="row" style="margin-top:0.4rem">
-      <a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.place || idea.title)}">${icon('nav')} Go</a>
+    ${where || idea?.route_url ? `<div class="row" style="margin-top:0.4rem">
+      ${routeLink(idea, 'btn small light', 'Komoot')}
+      ${where ? `<a class="right btn small ghost" href="${navUrl(idea.lat, idea.lng, idea.place)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.place || idea.title)}">${icon('nav')} Go</a>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -939,6 +988,7 @@ function renderToday(view) {
       ${next.note ? `<p>${esc(next.note)}</p>` : ''}
       ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
       ${goBtn(next)}
+      ${routeLink(idea(next), 'btn light navbtn', 'Walking route in Komoot')}
       <div class="row wrap" style="margin-top:0.5rem"><button class="btn light grow" data-act="say-next">${icon('speak')} Read this</button><button class="btn light grow" data-act="say-day">${icon('plan')} Read the day</button></div>
     </div>` : `<div class="card nextup"><h2>${icon('rest')} ${items.length ? 'All done for today' : 'Nothing planned. Enjoy!'}</h2>
       <div class="row wrap"><button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div></div>`}
@@ -1003,7 +1053,7 @@ function mountMap(items, el = 'map') {
   for (const i of S.ideas) if (i.lat != null && !i.archived) {
     const hot = todayIds.has(i.id);
     L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
-      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng)}" target="_blank">Directions</a>`);
+      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${gmaps(i.lat, i.lng)}" target="_blank">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
     if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
   }
   const fit = () => pts.length && map.fitBounds(pts, { padding: [40, 40], maxZoom: 13 });
@@ -1035,7 +1085,7 @@ function readIdeaForm(el, draft) {
     title: $('#f-title', el).value.trim(), description: $('#f-desc', el).value.trim(), details: $('#f-details', el).value.trim(),
     kind: $('#f-kind', el).value, stay_id: $('#f-stay', el).value ? Number($('#f-stay', el).value) : null,
     duration: $('#f-dur', el).value, cost: $('#f-cost', el).value, dogs: $('#f-dogs', el).value,
-    weather: $('#f-weather', el).value, place: $('#f-place', el).value.trim(), url: $('#f-url', el).value.trim(),
+    weather: $('#f-weather', el).value, place: $('#f-place', el).value.trim(), url: $('#f-url', el).value.trim(), route_url: $('#f-route', el).value.trim(),
     lat: draft.lat ?? null, lng: draft.lng ?? null,
     needs: draft.id ? undefined : draft.needs,
   };
@@ -1062,7 +1112,8 @@ const ideaFields = draft => `
       <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
     </div>
     <div class="nofood"><label for="f-place">Place</label><input id="f-place" value="${esc(draft.place)}" placeholder="Titisee, Germany"></div>
-    <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">`;
+    <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
+    <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>`;
 
 function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
   const sim = draft.id ? [] : similarIdeas(draft.title);
@@ -1598,6 +1649,10 @@ document.addEventListener('click', async e => {
     if (!days.length) return toast('Set stay dates in settings first', true);
     const firstDay = (i.stay_id && days.find(x => stayForDay(x)?.id === i.stay_id)) || ui.day || days[0];
     return scheduleForm({ date: firstDay, slot: i.kind === 'activity' ? 'afternoon' : 'dinner', kind: i.kind === 'activity' ? 'activity' : 'meal', title: i.title, idea_id: i.id, participants: [] });
+  }
+  if (d.route || d.routeAdd) {
+    const i = S.ideas.find(x => x.id === Number(d.route || d.routeAdd));
+    return i && routeSheet(i);
   }
   if (d.ideaMenu) {
     const i = S.ideas.find(x => x.id === Number(d.ideaMenu));
