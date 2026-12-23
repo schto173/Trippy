@@ -1,8 +1,15 @@
 # Trippy 🌲🏔️🐕
 
-A small installable web app (PWA) for planning a group trip: gather ideas and vote, a rough day plan,
-who brings what, weather, and a calm "on the trip" view with one-tap navigation. Made for 4 friends
-and 2 dogs (Black Forest + Vosges), with an easy view for low vision and a voice assistant.
+A small self-hosted web app (installable PWA) for planning a group trip together: gather ideas and vote,
+a day plan, who brings what, weather, and a calm "on the trip" view with one-tap navigation.
+With an easy view for low vision and a voice assistant. AI by GLM (Z.ai), optional.
+
+## Getting started in the app
+
+The first person to open a fresh install gets the **trip setup**. Paste or dictate everything you know:
+who's coming, where you stay and when, dogs, diets, what you like. Booking confirmations and chat messages
+are fine too. The AI turns it into a trip (name, group, stays found on the map, dates, notes) for you
+to check, and can add a few starter ideas near your stays. Without AI you fill in the same form by hand.
 
 ## What's in it
 
@@ -11,18 +18,18 @@ and 2 dogs (Black Forest + Vosges), with an easy view for low vision and a voice
 - **On the trip**: Today · Map · Bring · Ideas
 
 **Ideas**
-- Paste a link, type, or talk. GLM turns it into a worked-out card: a recipe with every ingredient for a dish; parking, tips and dogs for an activity. Several ideas in one dictation get split up.
+- Paste a link, type, or talk. GLM turns it into a worked-out card: a recipe with every ingredient for your group size; parking and tips for an activity. Several ideas in one dictation get split up. The trip's settings (group size, dogs, notes) shape every AI answer.
 - 👍 / 👎 and one ⭐ must-do per stay. Score = 👍 − 👎 + 2×⭐. A progress card shows who hasn't voted yet.
 - **What we need** on every card: tap a chip to bring it. Dishes get "I'll buy all".
 
 **Plan**
 - Every day has a fixed rhythm: **Breakfast · Morning · Lunch · Afternoon · Dinner · Evening**. Empty slots stay visible and have **Fill**, with top ideas or simple options (cook, eat out, picnic, chill, skip).
 - Weather per day and slot (sunny / cloudy / rain / snow) from Open-Meteo, a free service that needs no key.
-- Quiet tips: rain on an outdoor plan with a one-tap swap, an activity near the wrong Airbnb, no dogs allowed, missing things, empty slots. The AI also checks the whole plan 30 s after the last change.
+- Quiet tips: rain on an outdoor plan with a one-tap swap, an activity near the wrong stay, no dogs allowed (only if you bring dogs), missing things, empty slots. The AI also checks the whole plan 30 s after the last change.
 
 **Bring**: My list (tick off) · Still needed, per activity (I'll bring it) · Only if we do it · Everyone.
 
-**On the trip**: **Now / Next** by time of day, with a big **Navigate** button (Google Maps turn-by-turn) and **Navigate back to the Airbnb**.
+**On the trip**: **Now / Next** by time of day, with a big **Navigate** button (Google Maps turn-by-turn) and **Navigate back** to where you stay.
 
 **Easy view** (👁, per phone): large text, black on white, labelled buttons, read aloud, and an **Ask** voice assistant. It reads the screen, then does what you say ("I'll bring the wine", "move sledging to Tuesday afternoon"). Changes to the plan are confirmed first.
 
@@ -31,14 +38,17 @@ and 2 dogs (Black Forest + Vosges), with an easy view for low vision and a voice
 ## Deploy (Docker + Traefik)
 
 ```sh
-git clone https://github.com/schto173/trippy /srv/docker/experiments/trippy
+git clone https://github.com/<you>/trippy /srv/docker/experiments/trippy
 cd /srv/docker/experiments/trippy && cp .env.example .env
 # set STACK, DOMAIN, TRIP_CODE, GLM_API_KEY, DEPLOY_DIR=/srv/docker/experiments/trippy and
 # WEBHOOK_SECRET=$(openssl rand -hex 32)
 docker compose up -d --build        # starts web + the deploy webhook
 ```
 
-The data is in `./data/trip.db` (SQLite, not in git), so the daily `/srv/docker` backup covers it.
+The data is in `./data/trip.db` (SQLite, not in git). Back up that folder. One install = one trip;
+for another trip, run a second stack with its own `STACK`, `DOMAIN` and folder.
+
+**Without Traefik**: drop the labels and the `deploy` service, add `ports: ["3000:3000"]` to `web`.
 
 ## Auto-deploy
 
@@ -46,7 +56,7 @@ Pushes to `main` deploy themselves via a webhook, with no CI runner and no open 
 service checks GitHub's HMAC signature and runs `git reset --hard` + `docker compose up -d --build web`.
 
 Add the GitHub webhook: repo → Settings → Webhooks → Add webhook
-- Payload URL: `https://trippy.tome.lu/__deploy`
+- Payload URL: `https://<your DOMAIN>/__deploy`
 - Content type: `application/json`
 - Secret: the same `WEBHOOK_SECRET`
 - Events: just the `push` event
@@ -56,7 +66,7 @@ the webhook container. The deploy service only updates when you run `docker comp
 
 ## First use
 1. Open the site, enter the trip code, your name and an animal (Easy view can be switched on right there).
-2. ⚙️ → fill in both Airbnbs: address (📍 sets the pin), check-in and check-out dates.
+2. Do the trip setup (see above).
 3. Share the link and the code with the group. In Chrome: ⋮ → **Add to Home screen**. Once installed it also
    shows up in Android's Share menu, so a Google Maps place or a website can be shared straight in.
 
@@ -72,3 +82,5 @@ Env: `TRIP_CODE`, `GLM_API_KEY`, `GLM_BASE_URL`, `GLM_MODEL` (default glm-5.3), 
 `WEATHER=off`, `TIPS_DELAY_MS` (default 30000), `DATA_DIR`, `PORT`.
 
 Map © OpenStreetMap contributors · weather by Open-Meteo · icons by Lucide (ISC).
+
+License: MIT.

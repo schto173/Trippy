@@ -124,7 +124,7 @@ test('interpretCommand passes through validated actions', async () => {
   const restore = mockGlm({ say: 'You bring the wine.', actions: [{ type: 'claim', bring_id: 3 }, { type: 'claim', bring_id: 4 }] });
   try {
     const r = await interpretCommand({ text: "I'll bring the wine", me: 1, tab: 'bring', today: '2026-12-23',
-      state: { stays: [], members: [{ id: 1, name: 'Tom' }], ideas: [], schedule: [], bring: [{ id: 3, item: 'Wine' }] } });
+      state: { stays: [], members: [{ id: 1, name: 'Alex' }], ideas: [], schedule: [], bring: [{ id: 3, item: 'Wine' }] } });
     assert.equal(r.say, "You bring the wine. Part of it I couldn't do.");
     assert.deepEqual(r.actions.map(a => a.bring_id), [3]);
   } finally { restore(); }
@@ -141,7 +141,7 @@ test('interpretCommand is honest when nothing could be done', async () => {
   const { interpretCommand } = await import('../ai.js');
   const restore = mockGlm({ say: 'Moved it!', actions: [{ type: 'move', schedule_id: 77, date: '2026-12-30' }] });
   try {
-    const r = await interpretCommand({ text: 'move it', me: 1, tab: 'plan', today: '2026-12-23', state: { stays: [], members: [{ id: 1, name: 'Tom' }], ideas: [], schedule: [], bring: [] } });
+    const r = await interpretCommand({ text: 'move it', me: 1, tab: 'plan', today: '2026-12-23', state: { stays: [], members: [{ id: 1, name: 'Alex' }], ideas: [], schedule: [], bring: [] } });
     assert.deepEqual(r.actions, []);
     assert.match(r.say, /couldn't do that/);
   } finally { restore(); }
@@ -153,4 +153,28 @@ test('tidyDetails puts steps and sentences on their own lines', async () => {
   assert.equal(tidyDetails('Park at the lot. Dogs on leash are fine.'), 'Park at the lot.\nDogs on leash are fine.');
   assert.equal(tidyDetails('a\nb'), 'a\nb');
   assert.equal(tidyDetails(''), null);
+});
+
+test('tripContext describes the trip from its settings', async () => {
+  const { tripContext } = await import('../ai.js');
+  const c = tripContext({ trip: { name: 'Lisbon', group_size: 5, dogs: '', notes: 'one vegetarian' }, members: [{ name: 'Ana' }],
+    stays: [{ name: 'Flat', address: 'Alfama', start_date: '2027-07-01', end_date: '2027-07-05' }] });
+  assert.match(c, /Group: 5 people \(Ana\)/);
+  assert.match(c, /No dogs\./);
+  assert.match(c, /summer/);
+  assert.match(c, /one vegetarian/);
+  assert.match(tripContext({ trip: { dogs: '1 dog' } }), /Dogs coming along: 1 dog/);
+});
+
+test('parseSetup cleans dates, sorts stays and counts people', async () => {
+  const { parseSetup } = await import('../ai.js');
+  const restore = mockGlm({ trip_name: 'Ski week', group_size: null, people: ['Ana', 'Ben', 'Cy'], dogs: '', notes: 'vegetarian',
+    stays: [{ name: 'B', address: 'Somewhere', start_date: '2027-01-05', end_date: '2027-01-08' }, { name: 'A', start_date: 'next friday', end_date: '2027-01-05' }, {}],
+    missing: ['exact address of A'] });
+  try {
+    const d = await parseSetup({ text: 'x', today: '2026-12-23' });
+    assert.equal(d.group_size, 3);
+    assert.deepEqual(d.stays.map(s => [s.name, s.start_date]), [['B', '2027-01-05'], ['A', null]].sort((a, b) => String(a[1]).localeCompare(String(b[1]))));
+    assert.deepEqual(d.missing, ['exact address of A']);
+  } finally { restore(); }
 });

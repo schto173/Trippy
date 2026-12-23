@@ -44,7 +44,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
   const checkPlan = async () => {
     try {
       const st = db.state();
-      const tips = await ai.planTips({ ...st, weather: process.env.WEATHER === 'off' ? {} : await tripWeather(st.stays) });
+      const tips = await ai.planTips({ ...st, ctx: ai.tripContext(st), weather: process.env.WEATHER === 'off' ? {} : await tripWeather(st.stays) });
       db.setSetting('ai_tips', JSON.stringify(tips.map((t, n) => ({ ...t, id: `ai-${version}-${n}` }))));
       ping();
     } catch (e) { console.warn('plan check skipped:', e.message); }
@@ -80,7 +80,29 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
   }));
 
   // Trip + stays
-  app.patch('/api/trip', wrap(req => { db.setTripName(req.body.trip_name); }));
+  app.patch('/api/trip', wrap(req => {
+    const b = req.body || {};
+    db.updateTrip({ ...b, name: b.name ?? b.trip_name });
+  }));
+  // Onboarding: AI reads what the organiser tells about the trip and returns a draft to review
+  app.post('/api/ai/setup', wrap(async req => {
+    const text = String(req.body?.text || '').trim();
+    if (!text) throw new Error('Tell me a bit about the trip first');
+    return ai.parseSetup({ text, today: req.body.today || new Date().toISOString().slice(0, 10) });
+  }));
+  // Onboarding: save the reviewed draft; optional starter ideas are made in the background
+  app.post('/api/setup', wrap(req => {
+    const { trip = {}, stays = [], starter = false } = req.body || {};
+    if (db.state().schedule.length) throw Object.assign(new Error('This trip already has a plan; change stays in settings instead'), { status: 409 });
+    db.replaceStays(stays);
+    db.updateTrip({ ...trip, setup_done: true });
+    if (starter && ai.aiEnabled()) {
+      const st = db.state();
+      ai.starterIdeas({ stays: st.stays, ctx: ai.tripContext(st) })
+        .then(ideas => { for (const i of ideas) db.addIdea(req.me.id, i); notify(); })
+        .catch(e => console.warn('starter ideas skipped:', e.message));
+    }
+  }));
   app.post('/api/stays', wrap(req => ({ id: db.addStay(req.body) })));
   app.patch('/api/stays/:id', wrap(req => { db.updateStay(id(req), req.body); }));
   app.delete('/api/stays/:id', wrap(req => { db.deleteStay(id(req)); }));
@@ -124,23 +146,23 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     }
     if (!url && !text) throw new Error('Paste a link or say something');
     const st = db.state();
-    return ai.extractIdea({ url, text, stays: st.stays, people: st.members.length || 4 });
+    return ai.extractIdea({ url, text, stays: st.stays, ctx: ai.tripContext(st) });
   }));
   app.post('/api/ai/brainstorm', wrap(async req => {
     const text = String(req.body?.text || '').trim();
     if (!text) throw new Error('Say or type something first');
     const st = db.state();
-    return { ideas: await ai.brainstorm({ text, stays: st.stays, people: st.members.length || 4 }) };
+    return { ideas: await ai.brainstorm({ text, stays: st.stays, ctx: ai.tripContext(st) }) };
   }));
   app.post('/api/ai/bring-from-plan', wrap(async () => {
     const s = db.state();
-    return { items: await ai.bringFromPlan({ ...s, people: s.members.length || 4 }) };
+    return { items: await ai.bringFromPlan({ ...s, ctx: ai.tripContext(s) }) };
   }));
   app.post('/api/ai/needs/:id', wrap(async req => {
     const s = db.state();
     const idea = s.ideas.find(i => i.id === id(req));
     if (!idea) throw Object.assign(new Error('Idea not found'), { status: 404 });
-    return { needs: await ai.suggestNeeds({ idea, existing: s.bring.filter(b => b.idea_id === idea.id), people: s.members.length || 4 }) };
+    return { needs: await ai.suggestNeeds({ idea, existing: s.bring.filter(b => b.idea_id === idea.id), ctx: ai.tripContext(s) }) };
   }));
   app.post('/api/ai/command', wrap(async req => {
     const text = String(req.body?.text || '').trim();
@@ -148,9 +170,9 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip' } = {
     const { tab, day, today } = req.body;
     return ai.interpretCommand({ text, state: db.state(), me: req.me.id, tab, day, today: today || new Date().toISOString().slice(0, 10) });
   }));
-  app.post('/api/ai/shopping', wrap(async req => ({ items: await ai.shoppingList(req.body || {}) })));
+  app.post('/api/ai/shopping', wrap(async req => ({ items: await ai.shoppingList({ dish: req.body?.dish, ctx: ai.tripContext(db.state()) }) })));
   app.post('/api/ai/bring', wrap(async req => ({ items: await ai.parseBring({ text: req.body.text, members: db.state().members }) })));
-  app.post('/api/ai/plan', wrap(async req => ({ items: await ai.suggestPlan({ ...db.state(), date: req.body.date }) })));
+  app.post('/api/ai/plan', wrap(async req => { const st = db.state(); return { items: await ai.suggestPlan({ ...st, ctx: ai.tripContext(st), date: req.body.date }) }; }));
 
   app.get('*', (req, res) => res.sendFile(path.join(here, 'public/index.html')));
   return app;

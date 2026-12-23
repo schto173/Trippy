@@ -31,7 +31,7 @@ test('state requires token', async () => {
 });
 
 test('create idea auto-upvotes, voting and state work', async () => {
-  const { token, member } = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Lynn' })).json();
+  const { token, member } = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Sam' })).json();
   const { id } = await (await call('POST', '/api/ideas', { title: 'Sledging Feldberg', dogs: 'yes' }, token)).json();
   let s = await (await call('GET', '/api/state', null, token)).json();
   assert.equal(s.me, member.id);
@@ -80,4 +80,16 @@ test('live events: other clients get a ping after a change', async () => {
   const next = await read();
   assert.equal(Number(next.match(/data: (\d+)/)[1]), v0 + 1);
   ctrl.abort();
+});
+
+test('setup saves trip and stays once; refused after something is planned', async () => {
+  const { token } = await (await call('POST', '/api/join', { code: 'feldberg', name: 'Org' })).json();
+  let s = await (await call('GET', '/api/state', null, token)).json();
+  assert.equal(s.trip.setup_done, false);
+  const r = await call('POST', '/api/setup', { trip: { name: 'Lisbon', group_size: 3 }, stays: [{ name: 'Flat', start_date: '2027-03-01', end_date: '2027-03-04' }] }, token);
+  assert.equal(r.status, 200);
+  s = await (await call('GET', '/api/state', null, token)).json();
+  assert.deepEqual([s.trip.name, s.trip.setup_done, s.stays.length], ['Lisbon', true, 1]);
+  await call('POST', '/api/schedule', { date: '2027-03-02', slot: 'morning', title: 'Tram 28' }, token);
+  assert.equal((await call('POST', '/api/setup', { trip: {}, stays: [] }, token)).status, 409);
 });

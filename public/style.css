@@ -346,3 +346,17 @@ html.easy .idetails .dtext { font-size: 1.05rem; }
 .slot.meal-slot .slot-label .ic { color: var(--ember); }
 .slot.meal-slot .free { min-height: 2.5rem; border-color: var(--ember-soft); }
 html.easy .slot.meal-slot .slot-label { color: #000; }
+.setup { max-width: 34rem; margin: 0 auto; padding: calc(1.25rem + env(safe-area-inset-top)) 1rem 2rem; }
+.setup h1 { color: var(--forest); margin: 0.3rem 0 0.4rem; font-size: 1.6rem; }
+.setup .hero { color: var(--forest); }
+.setup .hero .ic { width: 3rem; height: 3rem; }
+.setup > p { margin: 0 0 1rem; }
+.setup .compose textarea { min-height: 9rem; }
+body:has(.setup) { padding-bottom: 0; }
+.setup { max-width: 34rem; margin: 0 auto; padding: calc(1.25rem + env(safe-area-inset-top)) 1rem 2rem; }
+.setup h1 { color: var(--forest); margin: 0.3rem 0 0.4rem; font-size: 1.6rem; }
+.setup .hero { color: var(--forest); }
+.setup .hero .ic { width: 3rem; height: 3rem; }
+.setup > p { margin: 0 0 1rem; }
+.setup .compose textarea { min-height: 9rem; }
+body:has(.setup) { padding-bottom: 0; }

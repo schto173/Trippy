@@ -147,7 +147,28 @@ export function nearestStay(coords, stays) {
   return withPos.reduce((best, s) => (distanceKm(coords, s) < distanceKm(coords, best) ? s : best));
 }
 
-const ideaSystem = (people = 4) => `You help a group of ${people} friends with 2 dogs plan a winter trip (late December) to the Black Forest (Germany) and the Vosges (France). They stay in self-catering holiday rentals with a normal kitchen.
+const SEASONS = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
+
+/** Describes the trip for every AI prompt, from the trip's own settings. */
+export function tripContext({ trip = {}, stays = [], members = [] } = {}) {
+  const size = trip.group_size || members.length || 2;
+  const dated = stays.filter(s => s.start_date && s.end_date);
+  const start = dated.map(s => s.start_date).sort()[0], end = dated.map(s => s.end_date).sort().at(-1);
+  return [
+    `Trip: ${trip.name || 'a group trip'}.`,
+    `Group: ${size} ${size === 1 ? 'person' : 'people'}${members.length ? ` (${members.map(m => m.name).join(', ')})` : ''}.`,
+    trip.dogs ? `Dogs coming along: ${trip.dogs}.` : 'No dogs.',
+    start ? `Dates: ${start} to ${end} (${SEASONS[Number(start.slice(5, 7)) - 1]}).` : '',
+    stays.length ? `Stays:\n${stays.map(s => `- ${s.name}${s.address ? `, ${s.address}` : ''}${s.start_date ? ` (${s.start_date} to ${s.end_date})` : ''}`).join('\n')}` : '',
+    trip.notes ? `Notes from the group: ${trip.notes}` : '',
+    'Unless the notes say otherwise, assume their accommodation has a normal kitchen.',
+  ].filter(Boolean).join('\n');
+}
+const groupSize = ctx => Number(String(ctx || '').match(/Group: (\d+)/)?.[1]) || 4;
+const hasDogs = ctx => !/\nNo dogs\./.test(`\n${ctx || ''}`);
+
+const ideaSystem = (ctx, people = groupSize(ctx)) => `You help this group plan their trip:
+${ctx}
 Turn the user's link content or note into ONE fully worked-out idea card, so nobody has to do the research themselves. Reply with JSON only:
 {"kind":"activity|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English: what it is and why it's nice",
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
@@ -156,9 +177,9 @@ Turn the user's link content or note into ONE fully worked-out idea card, so nob
 "needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other"}]}
 kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
 For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
-For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets, what to watch out for with dogs). needs = 0-6 shared things the group must bring for it (gear, dog stuff), not personal clothing everyone packs anyway.
+For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets${hasDogs(ctx) ? ', what to watch out for with the dogs' : ''}). needs = 0-6 shared things the group must bring for it (gear${hasDogs(ctx) ? ', dog stuff' : ''}), not personal clothing everyone packs anyway.
 For a restaurant: details = what to order and whether to book; needs usually empty.
-Only say dogs "yes"/"no" if the source says so or it is obvious (forest walk = yes, most thermal spas = no). Skip what every holiday rental has.`;
+${hasDogs(ctx) ? 'Only say dogs "yes"/"no" if the source says so or it is obvious (forest walk = yes, most thermal spas = no).' : 'The group has no dogs: always dogs "unknown".'} Skip what every holiday rental has.`;
 
 /** Make details readable as lines: numbered steps on their own line, plain prose split into sentences. */
 export function tidyDetails(text) {
@@ -178,13 +199,13 @@ const cleanNeeds = list => (Array.isArray(list) ? list : []).filter(n => n?.item
 }));
 
 /** Turn a link and/or a free-text note into an idea draft. */
-export async function extractIdea({ url, text, stays = [], people = 4 }) {
+export async function extractIdea({ url, text, stays = [], ctx = '', people = groupSize(ctx) }) {
   const page = url ? await fetchPage(url) : null;
   const stayList = stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)';
   const parts = [`Stays:\n${stayList}`];
   if (text) parts.push(`User note: ${text}`);
   if (page) parts.push(`Link: ${page.finalUrl}\nPage title: ${page.title}\nPage description: ${page.description}\nPage text: ${page.text.slice(0, 4000)}`);
-  const ai = await glmJson(ideaSystem(people), parts.join('\n\n'));
+  const ai = await glmJson(ideaSystem(ctx, people), parts.join('\n\n'));
 
   let coords = page?.coords || parseCoordsFromUrl(text);
   if (!coords && ai.place) coords = await geocode(ai.place);
@@ -209,9 +230,9 @@ export async function extractIdea({ url, text, stays = [], people = 4 }) {
 }
 
 /** Suggest what an existing idea needs, skipping what is already listed for it. */
-export async function suggestNeeds({ idea, existing = [], people = 4 }) {
+export async function suggestNeeds({ idea, existing = [], ctx = '', people = groupSize(ctx) }) {
   const ai = await glmJson(
-    `A group of ${people} friends with 2 dogs, winter trip with self-catering holiday rentals. For a dish: every ingredient of a proper recipe for ${people} people with amounts (max 15; skip salt, pepper, oil, water). For an activity: shared gear and dog stuff, not personal clothing everyone packs anyway (max 6). Skip what every rental has.
+    `${ctx}\n\nFor a dish: every ingredient of a proper recipe for ${people} people with amounts (max 15; skip salt, pepper, oil, water). For an activity: shared gear${hasDogs(ctx) ? ' and dog stuff' : ''}, not personal clothing everyone packs anyway (max 6). Skip what every rental has.
 Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other"}]}`,
     `${idea.kind}: ${idea.title}\n${idea.description || ''}\n${idea.details || ''}\nAlready listed: ${existing.map(b => b.item).join(', ') || 'nothing'}`,
   );
@@ -220,9 +241,9 @@ Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category"
 }
 
 /** Free brainstorm (often dictated, rambling) -> several idea drafts. */
-export async function brainstorm({ text, stays = [], people = 4 }) {
+export async function brainstorm({ text, stays = [], ctx = '', people = groupSize(ctx) }) {
   const ai = await glmJson(
-    `${ideaSystem(people).replace(/Reply with JSON only:[\s\S]*?\n(kind:)/, '$1')}
+    `${ideaSystem(ctx, people).replace(/Reply with JSON only:[\s\S]*?\n(kind:)/, '$1')}
 The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost).
@@ -248,7 +269,7 @@ Reply with JSON only: {"ideas":[{"kind":"activity|restaurant|food","title":"max 
 const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 /** Planned activities + meals -> things to bring or buy that are not on the list yet. */
-export async function bringFromPlan({ schedule = [], ideas = [], bring = [], people = 4 }) {
+export async function bringFromPlan({ schedule = [], ideas = [], bring = [], ctx = '', people = groupSize(ctx) }) {
   const planned = schedule.filter(s => s.kind === 'activity' || s.kind === 'meal');
   if (!planned.length) return [];
   const lines = planned.map(s => {
@@ -256,8 +277,8 @@ export async function bringFromPlan({ schedule = [], ideas = [], bring = [], peo
     return `#${s.id} ${s.kind}: ${s.title}${i?.description ? ` (${i.description})` : ''}`;
   });
   const ai = await glmJson(
-    `A group of ${people} friends with 2 dogs goes on a winter trip with self-catering holiday rentals.
-For each planned item, list what the group must bring or buy (gear, clothing, dog stuff, ingredients for cooking meals). Restaurants need nothing.
+    `${ctx}\n
+For each planned item, list what the group must bring or buy (gear, ${hasDogs(ctx) ? 'dog stuff, ' : ''}ingredients for cooking meals). Restaurants need nothing.
 Skip things every rental has (plates, pots, salt, towels). Max 25 items total, merge duplicates.
 Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","for":"#id of the planned item"}]}`,
     `Already on the list: ${bring.map(b => b.item).join(', ') || 'nothing'}\nPlanned:\n${lines.join('\n')}`,
@@ -278,7 +299,7 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
 }
 
 /** Dish -> shopping list items for N people. */
-export async function shoppingList({ dish, people = 4 }) {
+export async function shoppingList({ dish, ctx = '', people = groupSize(ctx) }) {
   const ai = await glmJson(
     'You plan meals for a group trip in a holiday rental. Reply with JSON only: {"items":[{"item":"name","qty":"amount for the group"}]}. List ingredients to buy or bring, skip salt, pepper, oil and water. Max 15 items.',
     `Dish: ${dish}\nPeople: ${people}`,
@@ -290,7 +311,7 @@ export const SLOTS = ['breakfast', 'morning', 'lunch', 'afternoon', 'dinner', 'e
 export const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner'];
 
 /** Propose a day: fills empty slots from top-voted, not-yet-scheduled ideas of the stay for that date. */
-export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] }) {
+export async function suggestPlan({ date, stays = [], ideas = [], schedule = [], ctx = '' }) {
   if (!date) throw new Error('date required');
   const stay = stays.find(s => s.start_date && s.end_date && date >= s.start_date && date <= s.end_date);
   const scheduledIds = new Set(schedule.map(s => s.idea_id).filter(Boolean));
@@ -300,7 +321,7 @@ export async function suggestPlan({ date, stays = [], ideas = [], schedule = [] 
     .map(i => `#${i.id} [${i.kind}] ${i.title} | score ${i.score} | ${i.duration || '?'} | dogs ${i.dogs} | weather ${i.weather}`);
   const taken = schedule.filter(s => s.date === date).map(s => `${s.slot}: ${s.title}`);
   const ai = await glmJson(
-    `You plan one relaxed winter holiday day for 4 friends with 2 dogs. Prefer high scores, keep driving short, include downtime.
+    `You plan one relaxed day of this trip:\n${ctx}\nPrefer high scores, keep driving short, include downtime.
 Slots: ${SLOTS.join(', ')}. Do not use slots that are already taken. Reply with JSON only:
 {"items":[{"slot":"slot","kind":"activity|downtime|meal","title":"short","idea_id":number or null,"note":"short tip or null"}]}
 breakfast, lunch and dinner are meal slots: kind "meal", title like "Cook: chili", "Picnic lunch" or a restaurant idea. morning, afternoon and evening are for activities or downtime. Max one item per free slot.`,
@@ -323,7 +344,7 @@ breakfast, lunch and dinner are meal slots: kind "meal", title like "Cook: chili
  * Quiet coherence check of the whole plan. Returns at most 2 short, friendly tips (or none when all is fine).
  * Called by the server a while after the last change, never per click.
  */
-export async function planTips({ stays = [], ideas = [], schedule = [], weather = {} }) {
+export async function planTips({ stays = [], ideas = [], schedule = [], weather = {}, ctx = '' }) {
   if (!schedule.length) return [];
   const byId = new Map(ideas.map(i => [i.id, i]));
   const plan = [...schedule].sort((a, b) => (a.date + SLOTS.indexOf(a.slot)).localeCompare(b.date + SLOTS.indexOf(b.slot))).map(x => {
@@ -334,14 +355,14 @@ export async function planTips({ stays = [], ideas = [], schedule = [], weather 
   });
   const unplanned = ideas.filter(i => !i.archived && !schedule.some(x => x.idea_id === i.id)).slice(0, 10).map(i => `${i.title} (${i.score} pts)`);
   const ai = await glmJson(
-    `You quietly check a group trip plan (4 friends, 2 dogs, winter, self-catering) for problems: outdoor plans on rainy slots when a drier day exists, a day that is too packed, long drives, an activity planned near the wrong stay, a day with no dinner plan, dogs not allowed with nobody minding them, things that clash. Be relaxed: only mention real issues.
+    `You quietly check this group trip plan for problems.\n${ctx}\nLook for: outdoor plans on rainy slots when a drier day exists, a day that is too packed, long drives, an activity planned near the wrong stay, a day with no dinner plan, ${hasDogs(ctx) ? 'dogs not allowed with nobody minding them, ' : ''}things that clash. Be relaxed: only mention real issues.
 Reply with JSON only: {"tips":[{"text":"one short friendly sentence"}]} with 0 to 2 tips. An empty list is a good answer.`,
     `Stays: ${stays.map(s => `${s.name} ${s.start_date}→${s.end_date}`).join('; ')}\nPlan:\n${plan.join('\n')}\nNot planned yet: ${unplanned.join(', ') || 'none'}`,
   );
   return (ai.tips || []).filter(t => t?.text).slice(0, 2).map(t => ({ text: String(t.text).slice(0, 200) }));
 }
 
-/** Free text like "Tom brings raclette and wine, Lynn the dog food" -> bring items with assignee names. */
+/** Free text like "Alex brings raclette and wine, Sam the snacks" -> bring items with assignee names. */
 export async function parseBring({ text, members = [] }) {
   const ai = await glmJson(
     `Split the user's note into a packing / bring list for a group trip. Members: ${members.map(m => m.name).join(', ') || 'unknown'}.
@@ -407,7 +428,8 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
     }
   }
   const wd = d => new Date(d + 'T12:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-  const ctx = [
+  const lines = [
+    tripContext(state),
     `Today: ${today} (${wd(today)}). The user (${state.members.find(m => m.id === me)?.name}) is on the "${tab}" screen looking at ${day || 'no day'}.`,
     `Trip days: ${days.map(d => `${d} ${wd(d)}`).join('; ')}`,
     `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}`,
@@ -428,7 +450,7 @@ Actions (JSON objects with "type"):
 Use ids from the context. "I'll bring the wine" = claim if it is on the list, else add_bring with mine true.
 If the command is unclear, return no actions and ask a short question in "say".
 Reply with JSON only: {"say":"one short sentence to speak back, saying what you will do","actions":[...]}`,
-    `${ctx}\n\nCommand: ${text}`,
+    `${lines}\n\nCommand: ${text}`,
   );
   const raw = Array.isArray(ai.actions) ? ai.actions : [];
   const actions = validateActions(raw, { ...state, days });
@@ -437,4 +459,53 @@ Reply with JSON only: {"say":"one short sentence to speak back, saying what you 
   if (raw.length && !actions.length) say = "Sorry, I couldn't do that. Could you say it a bit differently?";
   else if (actions.length < raw.length) say += " Part of it I couldn't do.";
   return { say, actions };
+}
+
+// ---------- onboarding ----------
+/**
+ * Everything someone pastes or dictates about their trip -> a setup draft.
+ * Stays get geocoded; dates are resolved relative to today.
+ */
+export async function parseSetup({ text, today }) {
+  const ai = await glmJson(
+    `You set up a group trip planner from whatever the organiser tells you: chat messages, booking confirmations, a rambling voice note.
+Today is ${today}. Dates without a year are the next time that date comes. "for 3 nights" means end_date = start_date + 3.
+Reply with JSON only:
+{"trip_name":"short nice name, e.g. 'Black Forest & Vosges' or 'Lisbon with the girls'",
+"group_size": number of people or null,
+"people":["first names mentioned, max 20"],
+"dogs":"e.g. '2 dogs (Rex, Bella)' or '' if none mentioned",
+"notes":"everything else useful for planning in one or two sentences: diet, interests, kids, car or not, budget, fitness",
+"stays":[{"name":"short name like 'Black Forest Airbnb'","address":"full address or town + country","start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}],
+"missing":["what is still unclear, in plain words, max 3"]}`,
+    text,
+  );
+  const iso = d => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? d : null);
+  const stays = [];
+  for (const st of (Array.isArray(ai.stays) ? ai.stays : []).slice(0, 10)) {
+    if (!st?.name && !st?.address) continue;
+    const g = st.address ? await geocode(st.address) : null;
+    stays.push({
+      name: String(st.name || st.address).slice(0, 60), address: st.address ? String(st.address).slice(0, 160) : null,
+      start_date: iso(st.start_date), end_date: iso(st.end_date), lat: g?.lat ?? null, lng: g?.lng ?? null,
+    });
+  }
+  stays.sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
+  return {
+    trip_name: String(ai.trip_name || 'Our trip').slice(0, 80),
+    group_size: Number(ai.group_size) > 0 ? Math.min(50, Math.trunc(Number(ai.group_size))) : (Array.isArray(ai.people) && ai.people.length ? ai.people.length : null),
+    people: (Array.isArray(ai.people) ? ai.people : []).map(String).slice(0, 20),
+    dogs: String(ai.dogs || '').slice(0, 120),
+    notes: String(ai.notes || '').slice(0, 1000),
+    stays,
+    missing: (Array.isArray(ai.missing) ? ai.missing : []).map(String).slice(0, 3),
+  };
+}
+
+/** A few varied starter ideas so the trip doesn't open empty. */
+export async function starterIdeas({ stays = [], ctx = '' }) {
+  return brainstorm({
+    ctx, stays,
+    text: `Suggest 6 varied, well-known ideas for this trip: 1-2 activities near each stay that fit the season and the group, one dish to cook together, one local restaurant or regional food experience. Use real places.`,
+  });
 }

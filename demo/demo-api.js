@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v7';
+  const KEY = 'trip-demo-v8';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -17,15 +17,16 @@
   function seed() {
     const st = {
       seq: 100, trip_name: 'Black Forest & Vosges',
+      trip: { group_size: 4, dogs: '2 dogs', notes: 'We love hiking and cosy evenings; one vegetarian.', setup_done: true },
       stays: [
         { id: 1, name: 'Black Forest Airbnb', address: 'Hinterzarten', lat: 47.903, lng: 8.106, start_date: day(5), end_date: day(8) },
         { id: 2, name: 'Vosges Airbnb', address: 'Gérardmer', lat: 48.073, lng: 6.878, start_date: day(8), end_date: day(12) },
       ],
       members: [
-        { id: 1, name: 'Tom', emoji: '🦊', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null },
-        { id: 2, name: 'Lynn', emoji: '🦉', checkin_text: 'At the Airbnb with the dogs', checkin_lat: 47.903, checkin_lng: 8.106, checkin_at: stamp(25) },
-        { id: 3, name: 'Max', emoji: '🐻', checkin_text: 'Getting groceries in Titisee', checkin_lat: 47.899, checkin_lng: 8.152, checkin_at: stamp(70) },
-        { id: 4, name: 'Sarah', emoji: '🦌', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null },
+        { id: 1, name: 'Alex', emoji: '🦊', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null },
+        { id: 2, name: 'Sam', emoji: '🦉', checkin_text: 'At the Airbnb with the dogs', checkin_lat: 47.903, checkin_lng: 8.106, checkin_at: stamp(25) },
+        { id: 3, name: 'Jo', emoji: '🐻', checkin_text: 'Getting groceries in Titisee', checkin_lat: 47.899, checkin_lng: 8.152, checkin_at: stamp(70) },
+        { id: 4, name: 'Kim', emoji: '🦌', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null },
       ],
       ideas: [], votes: [], schedule: [], bring: [],
     };
@@ -74,7 +75,7 @@
       return { ...i, score: vs.reduce((s, v) => s + v.value + 2 * v.star, 0), votes: vs.map(({ member_id, value, star }) => ({ member_id, value, star })) };
     }).sort((a, b) => a.archived - b.archived || b.score - a.score || b.id - a.id);
     return {
-      trip_name: st.trip_name, stays: [...st.stays].sort((a, b) => String(a.start_date).localeCompare(String(b.start_date))),
+      trip_name: st.trip_name, trip: { name: st.trip_name, ...st.trip }, stays: [...st.stays].sort((a, b) => String(a.start_date).localeCompare(String(b.start_date))),
       members: st.members, ideas, schedule: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id),
       bring: [...st.bring].sort((a, b) => a.done - b.done || a.category.localeCompare(b.category) || a.id - b.id),
       me: 1, ai: true, weather: fakeWeather(), ai_tips: [],
@@ -96,6 +97,23 @@
     const out = {};
     for (let n = 0; n < 8; n++) out[day(5 + n)] = pattern[n];
     return out;
+  }
+
+  // Preview stand-in for the onboarding parser: picks up a few obvious things; GLM does the real job on the server.
+  function fakeSetup(text) {
+    const t = text.toLowerCase();
+    const num = (t.match(/\b(\d+|two|three|four|five|six)\s+(?:of us|people|friends|persons)/) || [])[1];
+    const words = { two: 2, three: 3, four: 4, five: 5, six: 6 };
+    const dogs = (t.match(/\b(\d+|a|one|two|three)\s+dogs?\b/) || [])[0] || '';
+    const known = [['hinterzarten', 'Black Forest Airbnb', 'Hinterzarten, Germany', 47.903, 8.106], ['gérardmer', 'Vosges Airbnb', 'Gérardmer, France', 48.073, 6.878], ['gerardmer', 'Vosges Airbnb', 'Gérardmer, France', 48.073, 6.878], ['titisee', 'Titisee flat', 'Titisee-Neustadt, Germany', 47.896, 8.145], ['colmar', 'Colmar flat', 'Colmar, France', 48.079, 7.358]];
+    const found = known.filter(([k]) => t.includes(k)).filter((x, n, a) => a.findIndex(y => y[1] === x[1]) === n);
+    return {
+      trip_name: found.length ? found.map(f => f[2].split(',')[0]).join(' & ') : 'Our trip',
+      group_size: num ? Number(num) || words[num] : null, people: [], dogs: dogs ? dogs.replace(/^a\b|^one\b/, '1') : '',
+      notes: /vegetarian/.test(t) ? 'One vegetarian.' : '',
+      stays: found.map(([, name, address, lat, lng], n) => ({ name, address, lat, lng, start_date: day(5 + n * 3), end_date: day(8 + n * 4) })),
+      missing: ['Preview only: the simulated AI recognises a few towns (Hinterzarten, Gérardmer, Titisee, Colmar) and guesses the dates. On your server GLM reads everything you wrote.'],
+    };
   }
 
   // ---- fake AI ----
@@ -276,7 +294,25 @@
 
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
-    ['PATCH', /^\/api\/trip$/, (b) => { st.trip_name = b.trip_name; }],
+    ['PATCH', /^\/api\/trip$/, (b) => {
+      if ((b.name ?? b.trip_name)?.trim()) st.trip_name = (b.name ?? b.trip_name).trim();
+      for (const k of ['group_size', 'dogs', 'notes']) if (b[k] != null) st.trip[k] = k === 'group_size' ? Number(b[k]) || null : b[k];
+      if (b.setup_done != null) st.trip.setup_done = !!b.setup_done;
+    }],
+    ['POST', /^\/api\/ai\/setup$/, async (b) => { await wait(1200); return fakeSetup(b.text || ''); }],
+    ['POST', /^\/api\/setup$/, (b) => {
+      st.stays = (b.stays || []).map(x => ({ id: ++st.seq, lat: null, lng: null, ...x }));
+      st.trip_name = b.trip?.name || st.trip_name;
+      st.trip = { group_size: Number(b.trip?.group_size) || null, dogs: b.trip?.dogs || '', notes: b.trip?.notes || '', setup_done: true };
+      if (b.starter) setTimeout(() => {
+        for (const t of ['sledging at the Feldberg', 'winter walk around Titisee', 'raclette', 'Colmar old town']) {
+          const i = fakeIdea({ text: t }); const id = ++st.seq;
+          st.ideas.push({ id, archived: 0, created_by: 1, ...i, needs: undefined });
+          for (const n of i.needs || []) st.bring.push({ id: ++st.seq, item: n.item, qty: n.qty, category: n.category, assignee_id: null, done: 0, note: null, idea_id: id });
+        }
+        save(); window.DEMO_CHANGED?.(); window.DEMO_NOTICE?.('4 starter ideas added');
+      }, 2500);
+    }],
     ['POST', /^\/api\/stays$/, (b) => { const id = ++st.seq; st.stays.push({ id, name: 'New stay', address: null, lat: null, lng: null, start_date: null, end_date: null, ...clean(b) }); return { id }; }],
     ['PATCH', /^\/api\/stays\/(\d+)$/, (b, id) => { Object.assign(find(st.stays, id), clean(b)); }],
     ['DELETE', /^\/api\/stays\/(\d+)$/, (b, id) => { st.stays = st.stays.filter(x => x.id !== id); }],
@@ -340,6 +376,7 @@
     throw err(`No demo route for ${method} ${path}`, 404);
   };
   window.DEMO_RESET = () => { st = seed(); save(); };
+  window.DEMO_EMPTY = () => { st = seed(); st.stays = []; st.schedule = []; st.ideas = []; st.votes = []; st.bring = []; st.trip = { group_size: null, dogs: '', notes: '', setup_done: false }; st.trip_name = 'Our trip'; save(); };
   // Simulated friends: every ~25 s someone else takes an open item or votes, like a real group would.
   setInterval(() => {
     const open = st.bring.filter(b => b.assignee_id == null);

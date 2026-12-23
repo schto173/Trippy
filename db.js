@@ -52,8 +52,11 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'details')) db.exec('ALTER TABLE ideas ADD COLUMN details TEXT');
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
-    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Black Forest & Vosges');
-    db.prepare('INSERT INTO stays (name) VALUES (?), (?)').run('Black Forest Airbnb', 'Vosges Airbnb');
+    // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Our trip');
+  } else if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('setup_done')) {
+    // trips created before onboarding existed count as set up
+    db.prepare("INSERT INTO settings (key, value) VALUES ('setup_done', '1')").run();
   }
 
   const insert = (table, data) => {
@@ -89,6 +92,20 @@ export function openDb(path = ':memory:') {
     },
     // settings + stays
     setTripName: name => db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(String(name).slice(0, 80), 'trip_name'),
+    /** Trip-wide settings that shape the AI: name, group size, dogs (free text, empty = none), notes (diet, interests, car...). */
+    updateTrip(t = {}) {
+      const set = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(k, v);
+      if (t.name != null && String(t.name).trim()) set('trip_name', String(t.name).trim().slice(0, 80));
+      if (t.group_size != null) set('group_size', String(Math.max(1, Math.min(50, Math.trunc(Number(t.group_size)) || 1))));
+      if (t.dogs != null) set('dogs', String(t.dogs).trim().slice(0, 120));
+      if (t.notes != null) set('notes', String(t.notes).trim().slice(0, 1000));
+      if (t.setup_done != null) set('setup_done', t.setup_done ? '1' : '0');
+    },
+    /** Setup: replace all stays at once (only safe while nothing is planned yet). */
+    replaceStays(list = []) {
+      db.prepare('DELETE FROM stays').run();
+      for (const s of list.slice(0, 10)) if (s?.name) insert('stays', pick(s, STAY_FIELDS));
+    },
     addStay: data => insert('stays', pick(data, STAY_FIELDS)),
     updateStay: (id, data) => update('stays', id, pick(data, STAY_FIELDS)),
     deleteStay: id => db.prepare('DELETE FROM stays WHERE id = ?').run(id),
@@ -168,6 +185,10 @@ export function openDb(path = ':memory:') {
       for (const i of ideas) i.votes = votes.filter(v => v.idea_id === i.id).map(({ member_id, value, star }) => ({ member_id, value, star }));
       return {
         trip_name: db.prepare('SELECT value FROM settings WHERE key = ?').get('trip_name').value,
+        trip: (() => {
+          const g = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+          return { name: g('trip_name'), group_size: g('group_size') ? Number(g('group_size')) : null, dogs: g('dogs') || '', notes: g('notes') || '', setup_done: g('setup_done') === '1' };
+        })(),
         ai_tips: JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get('ai_tips')?.value || '[]'),
         stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
         members: db.prepare('SELECT id, name, emoji, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),

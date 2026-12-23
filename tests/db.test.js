@@ -4,15 +4,16 @@ import { openDb } from '../db.js';
 
 const setup = () => {
   const db = openDb();
-  const a = db.join('Tom', '🦊');
-  const b = db.join('Lynn');
+  const a = db.join('Alex', '🦊');
+  const b = db.join('Sam');
+  db.replaceStays([{ name: 'Cabin', start_date: '2026-12-28', end_date: '2026-12-31' }, { name: 'Lake house', start_date: '2026-12-31', end_date: '2027-01-03' }]);
   const stayId = db.state().stays[0].id;
   return { db, a, b, stayId };
 };
 
 test('join returns same member for same name, case-insensitive', () => {
   const { db, a } = setup();
-  assert.equal(db.join('tom').id, a.id);
+  assert.equal(db.join('alex').id, a.id);
   assert.equal(db.state().members.length, 2);
 });
 
@@ -77,4 +78,17 @@ test('idea needs become linked bring items; delete keeps claimed ones', () => {
   db.deleteIdea(id);
   s = db.state();
   assert.deepEqual(s.bring.map(b => [b.item, b.idea_id]), [['Sledges', null]]);
+});
+
+test('fresh install is empty and not set up; updateTrip and replaceStays fill it', () => {
+  const db = openDb();
+  let s = db.state();
+  assert.equal(s.stays.length, 0);
+  assert.equal(s.trip.setup_done, false);
+  db.updateTrip({ name: 'Lisbon', group_size: '5', dogs: '', notes: 'one vegetarian', setup_done: true });
+  db.replaceStays([{ name: 'Flat', address: 'Alfama, Lisbon', start_date: '2027-03-01', end_date: '2027-03-05' }]);
+  s = db.state();
+  assert.deepEqual([s.trip.name, s.trip.group_size, s.trip.notes, s.trip.setup_done, s.stays[0].name], ['Lisbon', 5, 'one vegetarian', true, 'Flat']);
+  db.updateTrip({ name: '   ' });
+  assert.equal(db.state().trip.name, 'Lisbon');
 });
