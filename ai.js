@@ -1,4 +1,4 @@
-import { IDEA_KINDS, KIND_HELP } from './public/kinds.js';
+import { IDEA_KINDS, KIND_HELP, planKind } from './public/kinds.js';
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
 import { tryLocate } from './locate.js';
@@ -427,6 +427,8 @@ export function validateActions(actions, { ideas = [], schedule = [], bring = []
   for (let a of Array.isArray(actions) ? actions.slice(0, 5) : []) {
     if (a && typeof a === 'object' && (a.params || a.args)) a = { type: a.type || a.action, ...(a.params || a.args) }; // nested form
     if (a && !a.type && a.action) a = { ...a, type: a.action };
+    const [key, inner] = (a && !a.type && Object.entries(a)[0]) || []; // {"move": {...}}
+    if (ACTIONS[key] && inner && typeof inner === 'object') a = { ...inner, type: key };
     if (a) for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (k in a) a = { ...a, [k]: idNum(a[k]) };
     if (!a || !ACTIONS[a.type] || !ACTIONS[a.type].every(k => a[k] !== undefined && a[k] !== null && a[k] !== '')) continue;
     if ('idea_id' in a && a.idea_id != null && !has(ideas, a.idea_id)) continue;
@@ -440,11 +442,16 @@ export function validateActions(actions, { ideas = [], schedule = [], bring = []
     for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (clean[k] != null) clean[k] = Number(clean[k]);
     if (clean.type === 'vote') clean.value = Math.max(-1, Math.min(1, Math.trunc(Number(clean.value) || 0)));
     for (const k of ['item', 'title', 'description']) if (clean[k]) clean[k] = String(clean[k]).slice(0, 80);
+    if (clean.type === 'plan') clean.kind = planKind(clean.kind) === 'activity' && ['meal', 'downtime'].includes(clean.kind) ? clean.kind : planKind(clean.kind);
+    const same = clean.type === 'add_idea' && ideas.find(i => !i.archived && i.title.toLowerCase() === String(clean.title).toLowerCase());
+    if (same) { out.push({ type: 'vote', idea_id: same.id, value: 1, confirm: false }); continue; }
     clean.confirm = !SAFE.has(clean.type);
     out.push(clean);
   }
   return out;
 }
+/** Planned straight away: the plan entry brings its own idea, so a second one is not needed. */
+export const onePerThing = list => list.filter(a => a.type !== 'add_idea' || !list.some(b => b.type === 'plan' && String(b.title).toLowerCase() === String(a.title).toLowerCase()));
 
 /**
  * Turn a spoken command into app actions. The client runs safe ones directly and asks before changing the plan.
@@ -470,7 +477,7 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
     `Plan: ${state.schedule.map(x => `#${x.id} ${x.date} ${x.slot}: ${x.title}${x.idea_id ? ` [idea #${x.idea_id}]` : ''}`).join('; ') || 'empty'}`,
     `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''}${b.each ? ' (everyone brings own)' : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
   ].join('\n');
-  const ai = await glmJson(
+  const think = () => glmJson(
     `You are the voice assistant of a trip planner app, used by someone with low vision. Turn the spoken command into actions.
 The command comes from speech recognition: names of places, ideas, food and people are often misheard ("Honek" = Hohneck, "racklet" = raclette). Match them by sound with the names in the context and use the correct spelling. The user may speak any language; always answer in English.
 Actions (JSON objects with "type"):
@@ -483,18 +490,21 @@ Actions (JSON objects with "type"):
 - read {what: day|next|ideas|bring, date?}; navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, date?}
 Use ids from the context. "I'll bring the wine" = claim if it is on the list, else add_bring with mine true.
 "say" stays empty when there are actions: the app shows them itself. If it is a question about the trip, answer it in "say" in one or two short sentences.
-Never add an idea or bring item that is already there: like, plan or claim the existing one instead. Never end an answer with an offer or a question back.
+Never add an idea or bring item that is already there: "we could visit X" when X is an idea = vote 1 on it. Never end an answer with an offer or a question back.
 If the command is unclear, return no actions and ask a short question in "say".
-Reply with JSON only: {"say":"","actions":[...]}`,
+Answer questions with "say" alone, or with "read" alone, never both.
+Reply with JSON only, for example: {"say":"","actions":[{"type":"move","schedule_id":12,"slot":"evening"},{"type":"claim","bring_id":4}]}`,
     `${lines}\n\nCommand: ${text}`,
   );
+  let ai = await think();
+  if (!ai.say && !ai.actions?.length) ai = await think(); // now and then it answers nothing at all
   const raw = Array.isArray(ai.actions) ? ai.actions : [];
   const actions = validateActions(raw, { ...state, days });
   let say = String(ai.say || '').slice(0, 300);
   if (raw.length && actions.length < raw.length) console.warn('assistant dropped actions:', JSON.stringify(raw));
   if (raw.length && !actions.length) say = "Sorry, I couldn't do that. Could you say it a bit differently?";
   else if (actions.length < raw.length) say += " Part of it I couldn't do.";
-  return { say, actions };
+  return { say, actions: onePerThing(actions) };
 }
 
 // ---------- onboarding ----------

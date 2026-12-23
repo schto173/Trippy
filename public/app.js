@@ -2270,7 +2270,7 @@ function assistant() {
       const direct = r.actions.filter(a => ['read', 'navigate', 'show'].includes(a.type)), changes = r.actions.filter(a => !direct.includes(a));
       const said = r.say && !changes.length ? [r.say] : [];
       let nav = null;
-      for (const a of direct) { const x = await runAction(a); if (x?.say) said.push(x.say); if (x?.nav) nav = x.nav; }
+      for (const a of direct) { const x = await runAction(a); if (x?.say && !said.length) said.push(x.say); if (x?.nav) nav = x.nav; }
       if (!changes.length && !nav && !said.length && direct.length) return close(); // "show me Friday": just go there
       state.textContent = '';
       if (!changes.length && !nav && !said.length) said.push("Sorry, I didn't get that. Tap to try again.");

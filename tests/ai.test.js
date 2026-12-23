@@ -188,3 +188,12 @@ test('obvious things never end up on the list', async () => {
     assert.deepEqual(got.map(n => n.item), ['Sledges', 'Kidney beans', 'Salad bowl', 'Glühwein']);
   } finally { restore(); }
 });
+
+test('assistant actions: other shape, known idea, planned at once', async () => {
+  const { validateActions, onePerThing } = await import('../ai.js');
+  const st = { ideas: [{ id: 1, title: 'Unterlinden Museum' }], schedule: [{ id: 5 }], bring: [{ id: 3 }] };
+  assert.deepEqual(validateActions([{ move: { schedule_id: 5, slot: 'evening' } }, { claim: { bring_id: 3 } }], st).map(a => [a.type, a.schedule_id ?? a.bring_id]), [['move', 5], ['claim', 3]]);
+  assert.equal(validateActions([{ type: 'add_idea', title: 'unterlinden museum' }], st)[0].type, 'vote');
+  const r = onePerThing(validateActions([{ type: 'add_idea', title: 'Movie night' }, { type: 'plan', date: '2026-12-28', slot: 'evening', title: 'Movie night', kind: 'home' }], st));
+  assert.deepEqual(r.map(a => [a.type, a.kind]), [['plan', 'downtime']]);
+});
