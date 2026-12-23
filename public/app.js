@@ -3,7 +3,7 @@ import { groupIds, splitGroups, personalList, itemKey } from './group.js';
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
 import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
-import { dayStops, dayRoute, homes, numbers } from './day.js';
+import { dayStops, dayRoute, homes, numbers, inOrder, townOf } from './day.js';
 import { dishName, chefkochSearch, siteOf } from './recipes.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
@@ -24,6 +24,7 @@ const isMeal = slot => SLOTS.find(s => s.id === slot)?.meal || false;
 const TYPES = [['activity', 'Things to do'], ['restaurant', 'Eat out'], ['food', 'Cook together']];
 const KIND = { activity: { icon: 'hike', label: 'Activity' }, restaurant: { icon: 'food', label: 'Eat out' }, food: { icon: 'cook', label: 'Cook / buy' } };
 const ITEM_KINDS = { activity: ['hike', 'Activity'], meal: ['soup', 'Meal'], downtime: ['rest', 'Downtime'], travel: ['travel', 'Travel'] };
+const kindIcon = x => (x.auto || ITEM_KINDS[x.kind]?.[0] || 'hike');
 const WX = { sun: ['day', 'Sunny'], cloud: ['cloud', 'Cloudy'], rain: ['rain', 'Rain'], snow: ['snow', 'Snow'] };
 const WX_NEAR = { breakfast: 'morning', lunch: 'afternoon', dinner: 'evening' };
 const wx = (d, slot = 'day') => S?.weather?.[d]?.[slot] || S?.weather?.[d]?.[WX_NEAR[slot]] || null;
@@ -800,11 +801,12 @@ function needsSheet(ideaId) {
 function dayNav(d) {
   const days = tripDays();
   const idx = days.indexOf(d);
-  const st = stayForDay(d);
+  let st = stayForDay(d);
   const today = todayIso();
   const count = x => S.schedule.filter(s => s.date === x).length;
-  const flags = [st?.start_date === d && 'arrival', st?.end_date === d && 'departure'].filter(Boolean);
-  const nextStay = S.stays.find(s => s.start_date === d && s !== st);
+  const { morning, evening } = homes(d, S.stays);
+  const nextStay = morning && evening && morning !== evening ? evening : null;
+  if (nextStay) st = morning;
   const easy = isEasy();
   return `
     <div class="daynav ${wx(d) ? `sky-${wx(d)}` : ''}">
@@ -813,7 +815,7 @@ function dayNav(d) {
         <div class="title" aria-live="polite"><b>${d === today ? 'Today' : easy ? new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : fmtDay(d)}</b>${d === today ? `<span>${fmtDay(d)}</span>` : easy ? `<span>${new Date(d + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}</span>` : ''}</div>
         <button class="arrow" data-day="${days[idx + 1] || ''}" ${idx >= days.length - 1 ? 'disabled' : ''} aria-label="Next day">${icon('right')}</button>
       </div>
-      <div class="where">${wxBadge(wx(d))}${st ? `<span class="staydot" style="--c:${stayColor(st)}">${esc(st.name)}${nextStay ? ` → ${esc(nextStay.name)}` : ''}</span>` : ''}${flags.length ? `<span>${flags.join(', ')}</span>` : ''}</div>
+      <div class="where">${wxBadge(wx(d))}${st ? `<span class="staydot" style="--c:${stayColor(st)}">${esc(st.name)}${nextStay ? ` → ${esc(nextStay.name)}` : ''}</span>` : ''}</div>
       <div class="strip" role="group" aria-label="Pick a day">
         ${days.map(x => {
           const s = stayForDay(x);
@@ -861,7 +863,7 @@ function renderPlan(view) {
     ${tipCard()}
     <div class="card ${wx(d) ? `sky-${wx(d)}` : ''}" id="daycard">
       ${SLOTS.map(sl => {
-        const its = items.filter(x => x.slot === sl.id);
+        const its = inOrder(items.filter(x => x.slot === sl.id));
         return `<div class="slot ${sl.meal ? 'meal-slot' : ''}">
           <div class="slot-label">${icon(sl.icon)}${sl.label}${sl.meal ? '' : wxBadge(wx(d, sl.id))}</div>
           <div>
@@ -1003,15 +1005,16 @@ function tipCard() {
 
 function planItem(x) {
   const idea = x.idea_id && S.ideas.find(i => i.id === x.idea_id);
-  const kindIc = ITEM_KINDS[x.kind]?.[0] || 'hike';
-  const where = idea && goUrl(idea);
+  const kindIc = kindIcon(x);
+  const st = x.auto === 'checkin' && stay(x.stay_id);
+  const where = idea ? goUrl(idea) : st?.lat != null ? navUrl(st.lat, st.lng, st.address) : null;
   return `<div class="item ${x.kind}" data-open-item="${x.id}" role="button" tabindex="0" aria-label="${esc(x.title)}, open">
     <div class="t">${icon(kindIc)}<span class="grow">${esc(x.title)}</span></div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
     ${where || idea?.route_url ? `<div class="row wrap" style="margin-top:0.4rem">
       ${routeLink(idea, 'btn small light', 'Komoot')}
-      ${where ? `<a class="btn small light" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.parking ? `the parking for ${idea.title}` : placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
+      ${where ? `<a class="btn small light" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(!idea ? st.name : idea.parking ? `the parking for ${idea.title}` : placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -1084,7 +1087,7 @@ function renderBring(view) {
   view.innerHTML = `
     <div class="row">
       <button class="btn light grow" data-act="bring-add">${icon('add')} Add item</button>
-      ${S.ai && S.schedule.length ? `<button class="btn light" data-act="bring-from-plan" aria-label="Check the plan for missing things">${icon('sparkle')} Check plan</button>` : ''}
+      ${S.ai && S.schedule.some(x => !x.auto) ? `<button class="btn light" data-act="bring-from-plan" aria-label="Check the plan for missing things">${icon('sparkle')} Check plan</button>` : ''}
     </div>
     ${paired() ? `<p class="muted packwith">${icon('users')} You pack with ${esc(group.slice(1).map(id => `${member(id)?.emoji} ${member(id)?.name}`).join(', '))}</p>` : ''}
 
@@ -1131,17 +1134,19 @@ function renderToday(view) {
   const d = ui.day;
   const isToday = d === today;
   const before = today < days[0];
-  const items = S.schedule.filter(s => s.date === d).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
+  const items = inOrder(S.schedule.filter(s => s.date === d));
   const now = isToday ? nowSlot() : -1;
   // "Now" = what belongs to the current part of the day; otherwise the next thing coming up
   const current = isToday ? items.find(x => slotIdx(x.slot) === now) : null;
   const next = current || items.find(x => slotIdx(x.slot) >= now) || null;
   const free = SLOTS.filter(sl => !items.some(x => x.slot === sl.id) && (!isToday || slotIdx(sl.id) >= now));
   const home = stayForDay(d);
-  const tomorrow = S.schedule.filter(s => s.date === addDays(d, 1)).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
+  const tomorrow = inOrder(S.schedule.filter(s => s.date === addDays(d, 1)));
   const meals = items.filter(x => x.kind === 'meal' && x.cook_id);
   const idea = x => x?.idea_id && S.ideas.find(i => i.id === x.idea_id);
   const goBtn = x => {
+    const st = x.auto === 'checkin' && stay(x.stay_id);
+    if (st?.lat != null) return `<a class="btn ember navbtn" href="${esc(navUrl(st.lat, st.lng, st.address))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(townOf(st))}</a>`;
     const i = idea(x);
     if (!i || !goUrl(i)) return '';
     return `<a class="btn ember navbtn" href="${esc(goUrl(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(i.parking ? 'parking' : placeOf(i) || i.title)}</a>`;
@@ -1152,7 +1157,7 @@ function renderToday(view) {
     ${dayNav(d)}
     ${next ? `<div class="card nextup">
       <div class="muted"><b class="nowtag ${current ? 'live' : ''}">${current ? 'Now' : isToday ? 'Next' : 'First up'}</b> · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
-      <h2>${icon(ITEM_KINDS[next.kind]?.[0] || 'hike')} ${esc(next.title)}</h2>
+      <h2>${icon(kindIcon(next))} ${esc(next.title)}</h2>
       ${photoBlock(idea(next))}
       ${next.note ? `<p>${esc(next.note)}</p>` : ''}
       ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
@@ -1168,7 +1173,7 @@ function renderToday(view) {
       ${items.map(x => {
         const past = isToday && slotIdx(x.slot) < now;
         return `<div class="bring-row ${past ? 'done' : ''}" data-open-item="${x.id}" role="button" tabindex="0">
-          <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(ITEM_KINDS[x.kind]?.[0] || 'hike')}</span>
+          <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(kindIcon(x))}</span>
           <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}</div></div>
           ${x === next ? `<span class="tag ok">${current ? 'now' : 'next'}</span>` : ''}
         </div>`;
@@ -1576,6 +1581,28 @@ function reviewIdeas(drafts) {
   show();
 }
 
+/** Check-in / check-out: always there, on the dates of the stay. Only the time of day and a note can be set. */
+function transitSheet(x) {
+  const s = stay(x.stay_id);
+  sheet(`
+    <h2>${esc(x.title)}</h2>
+    <p class="lead">${esc(s?.name)}${s?.address ? `<br><span class="muted">${esc(s.address)}</span>` : ''}</p>
+    <div class="links">
+      ${s?.lat != null ? `<a class="lnk" href="${esc(navUrl(s.lat, s.lng, s.address))}" target="_blank" rel="noopener">${icon('nav')} Navigate</a>` : ''}
+      ${(s?.links || []).map(l => `<a class="lnk" href="${esc(l.url)}" target="_blank" rel="noopener">${icon('link')} ${esc(l.title || l.url)}</a>`).join('')}
+    </div>
+    <label for="x-slot">When on ${fmtDay(x.date)}</label><select id="x-slot">${slotOpts(x.slot)}</select>
+    <label for="x-note">Note</label><input id="x-note" value="${esc(x.note)}" placeholder="e.g. from 15:00, key box 1234">
+    <p class="muted">The day follows the dates of the stay. Change those under Settings, Stays.</p>
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="x-save">Save</button></div>
+  `, (el, close) => {
+    $('#x-save', el).onclick = async () => {
+      await act(() => api('PATCH', `/api/schedule/${x.id}`, { slot: $('#x-slot', el).value, note: $('#x-note', el).value }), 'Saved');
+      close();
+    };
+  });
+}
+
 function scheduleForm(x, toWhere = false) {
   const isNew = !x.id;
   const card = S.ideas.find(i => i.id === x.idea_id);
@@ -1888,7 +1915,7 @@ function settingsSheet() {
     <button class="fold rowbtn" id="t-addperson">${icon('users')}<span class="grow">${m?.admin ? 'People and groups' : 'Become admin'}</span>${icon('right')}</button>
     <button class="fold rowbtn" id="t-install">${icon('install')}<span class="grow">Install the app on this phone</span></button>
     ${tripDays().length && todayIso() < tripDays()[0] && !ui.previewTrip ? `<button class="fold rowbtn" id="t-preview">${icon('sun')}<span class="grow">Preview the view for during the trip</span></button>` : ''}
-    ${S.schedule.length ? '' : `<button class="fold rowbtn" id="t-redo">${icon('sparkle')}<span class="grow">Run the trip setup again</span></button>`}
+    ${S.schedule.some(x => !x.auto) ? '' : `<button class="fold rowbtn" id="t-redo">${icon('sparkle')}<span class="grow">Run the trip setup again</span></button>`}
     ${DEMO ? '<button class="btn light block" id="demo-reset" style="margin-top:0.55rem">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
   `, (el, close) => {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
@@ -1997,14 +2024,14 @@ async function busy(btn, label, fn) {
 // ---------- voice assistant ----------
 const nextUp = () => {
   const today = todayIso();
-  const items = S.schedule.filter(x => x.date === today).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
+  const items = inOrder(S.schedule.filter(x => x.date === today));
   const now = nowSlot();
   return items.find(x => slotIdx(x.slot) === now) || items.find(x => slotIdx(x.slot) > now) || null;
 };
 function screenSummary() {
   const tab = ui.tab;
   if (tab === 'today') {
-    const x = ui.day === todayIso() ? nextUp() : S.schedule.filter(y => y.date === ui.day).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot))[0];
+    const x = ui.day === todayIso() ? nextUp() : inOrder(S.schedule.filter(y => y.date === ui.day))[0];
     if (!x) return `${fmtDay(ui.day, true)}. Nothing planned. Enjoy!`;
     const w = wx(x.date, x.slot);
     const i = x.idea_id && S.ideas.find(y => y.id === x.idea_id);
@@ -2068,7 +2095,7 @@ async function runAction(a) {
     case 'navigate': {
       const x = a.schedule_id ? sch(a.schedule_id) : null;
       const i = idea(a.idea_id || x?.idea_id);
-      const st = a.stay_id ? stay(a.stay_id) : null;
+      const st = a.stay_id ? stay(a.stay_id) : x?.auto ? stay(x.stay_id) : null;
       const p = i && goUrl(i) ? { url: goUrl(i), name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, q: st.address, name: st.name } : null;
       return p ? { nav: p } : { say: 'I have no place for that.' };
     }
@@ -2151,6 +2178,7 @@ document.addEventListener('click', async e => {
   if (d.openIdea) return ideaSheet(Number(d.openIdea));
   if (d.openItem) {
     const x = S.schedule.find(y => y.id === Number(d.openItem));
+    if (x.auto) return transitSheet(x);
     return S.ideas.some(i => i.id === x.idea_id) ? ideaSheet(x.idea_id, { item: x }) : scheduleForm(x);
   }
   if (d.stayf) { ui.stayFilter = d.stayf; return render(); }

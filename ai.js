@@ -375,7 +375,7 @@ breakfast, lunch and dinner are meal slots: kind "meal", title like "Cook: chili
  * Called by the server a while after the last change, never per click.
  */
 export async function planTips({ stays = [], ideas = [], schedule = [], weather = {}, ctx = '' }) {
-  if (!schedule.length) return [];
+  if (!schedule.some(x => !x.auto)) return [];
   const byId = new Map(ideas.map(i => [i.id, i]));
   const plan = [...schedule].sort((a, b) => (a.date + SLOTS.indexOf(a.slot)).localeCompare(b.date + SLOTS.indexOf(b.slot))).map(x => {
     const i = byId.get(x.idea_id);

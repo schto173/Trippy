@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { komootRoute } from './public/komoot.js';
 import { itemKey } from './public/group.js';
+import { townOf } from './public/day.js';
 import { isMapsLink } from './public/places.js';
 import { parseCoordsFromUrl } from './ai.js';
 
@@ -103,6 +104,7 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
+  for (const [col, type] of [['stay_id', 'INTEGER'], ['auto', 'TEXT']]) if (!db.prepare('PRAGMA table_info(schedule)').all().some(c => c.name === col)) db.exec(`ALTER TABLE schedule ADD COLUMN ${col} ${type}`);
   for (const col of ['hidden', 'worked']) if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} INTEGER DEFAULT 0`);
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -186,12 +188,27 @@ export function openDb(path = ':memory:') {
       db.prepare('DELETE FROM stay_links').run();
       db.prepare('DELETE FROM stays').run();
       for (const s of list.slice(0, 10)) if (s?.name) insert('stays', pick(s, STAY_FIELDS));
+      api.ensureTransit();
     },
-    addStay: data => insert('stays', pick(data, STAY_FIELDS)),
-    updateStay: (id, data) => update('stays', id, pick(data, STAY_FIELDS)),
+    addStay(data) { const id = insert('stays', pick(data, STAY_FIELDS)); api.ensureTransit(); return id; },
+    updateStay(id, data) { update('stays', id, pick(data, STAY_FIELDS)); api.ensureTransit(); },
+    /** Every stay has its check-in and check-out in the plan. They follow the dates; the group only picks the time of day. */
+    ensureTransit() {
+      const stays = db.prepare('SELECT * FROM stays').all();
+      const rows = db.prepare('SELECT * FROM schedule WHERE auto IS NOT NULL').all();
+      const kept = new Set();
+      for (const s of stays) for (const [auto, date, slot, word] of [['checkin', s.start_date, 'afternoon', 'Check-in'], ['checkout', s.end_date, 'morning', 'Check-out']]) {
+        if (!date) continue;
+        const title = `${word}: ${townOf(s)}`, row = rows.find(r => r.stay_id === s.id && r.auto === auto);
+        if (!row) kept.add(insert('schedule', { date, slot, kind: 'travel', title, stay_id: s.id, auto }));
+        else { kept.add(row.id); if (row.date !== date || row.title !== title) update('schedule', row.id, { date, title }); }
+      }
+      for (const r of rows) if (!kept.has(r.id)) db.prepare('DELETE FROM schedule WHERE id = ?').run(r.id);
+    },
     deleteStay(id) {
       db.prepare('DELETE FROM stay_links WHERE stay_id = ?').run(id);
       db.prepare('DELETE FROM stays WHERE id = ?').run(id);
+      api.ensureTransit();
     },
     addStayLink(stayId, { url, title = null, note = null }) {
       if (!db.prepare('SELECT 1 FROM stays WHERE id = ?').get(stayId)) throw Object.assign(new Error('Stay not found'), { status: 404 });
@@ -310,7 +327,7 @@ export function openDb(path = ':memory:') {
     /** Every plan entry has an idea behind it; typed ones get a hidden one (hidden = also archived, so no list shows it). */
     ensureCards(plainId = null) {
       for (const x of db.prepare('SELECT * FROM schedule WHERE idea_id IS NULL OR idea_id NOT IN (SELECT id FROM ideas)').all()) {
-        if (isGap(x)) continue;
+        if (isGap(x) || x.auto) continue;
         const idea = insert('ideas', { ...cardFor(x), created_by: x.created_by, hidden: 1, archived: 1, worked: x.id === plainId ? 1 : 0 });
         db.prepare('UPDATE schedule SET idea_id = ? WHERE id = ?').run(idea, x.id);
       }
@@ -320,6 +337,10 @@ export function openDb(path = ':memory:') {
       const old = db.prepare('SELECT * FROM schedule WHERE id = ?').get(id);
       if (!old) return;
       const d = pick(data, SCHED_FIELDS);
+      if (old.auto) {
+        if (d.date && d.date !== old.date) throw new Error('Check-in and check-out follow the dates of the stay. Change them under Settings, Stays');
+        return update('schedule', id, pick(data, ['slot', 'note']));
+      }
       update('schedule', id, d);
       const card = api.cardOf(id);
       if (card?.hidden && d.title && d.title !== old.title) {
@@ -330,6 +351,7 @@ export function openDb(path = ':memory:') {
       api.ensureCards();
     },
     deleteSchedule(id) {
+      if (db.prepare('SELECT auto FROM schedule WHERE id = ?').get(id)?.auto) throw new Error('Check-in and check-out always stay in the plan');
       const card = api.cardOf(id);
       db.prepare('DELETE FROM schedule WHERE id = ?').run(id);
       if (card?.hidden && !db.prepare('SELECT 1 FROM schedule WHERE idea_id = ?').get(card.id)) api.deleteIdea(card.id);
@@ -379,6 +401,7 @@ export function openDb(path = ':memory:') {
       };
     },
   };
+  api.ensureTransit();
   api.ensureCards(); // entries from before cards existed
   return api;
 }

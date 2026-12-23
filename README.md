@@ -50,6 +50,9 @@ Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and
 ### Stay links
 On the **Map** tab, anyone can add links to a stay (booking page, house rules). Airbnb links are read for the listing name; other links show the website.
 
+### Check-in and check-out
+Every stay has a **Check-in** and a **Check-out** in the plan, on its dates. They can't be deleted, only moved to another part of the day. The map uses them: old place until check-out, new place from check-in.
+
 ### Plan entries and the day on the map
 Everything typed straight into the plan gets a hidden idea behind it: the AI adds details and, if the entry names a place, its pin. You can set the place yourself under **Edit → Where** (name or Google Maps link). Without a place, cooking, breakfast and downtime count as at your stay, anything else as where you were just before. **Map** shows the chosen day as numbered stops with arrows; the rest is greyed out.
 

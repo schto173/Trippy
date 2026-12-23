@@ -153,7 +153,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   // Onboarding: save the reviewed draft; optional starter ideas are made in the background
   app.post('/api/setup', wrap(req => {
     const { trip = {}, stays = [], starter = false } = req.body || {};
-    if (db.state().schedule.length) throw Object.assign(new Error('This trip already has a plan; change stays in settings instead'), { status: 409 });
+    if (db.state().schedule.some(x => !x.auto)) throw Object.assign(new Error('This trip already has a plan; change stays in settings instead'), { status: 409 });
     db.replaceStays(stays);
     db.updateTrip({ ...trip, setup_done: true });
     if (starter && ai.aiEnabled()) {

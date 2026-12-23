@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v100';
+  const KEY = 'trip-demo-v101';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -41,7 +41,6 @@
     const v = (i, m, val, star = 0) => { const x = st.votes.find(y => y.idea_id === i && y.member_id === m); x ? Object.assign(x, { value: val, star }) : st.votes.push({ idea_id: i, member_id: m, value: val, star }); };
     v(b, 3, 1); v(b, 4, 1, 1); v(a, 2, 1, 1); v(a, 3, 1); v(c, 1, 1); v(d, 1, 1, 1); v(d, 2, 1); v(e, 3, -1); v(f, 2, 1); v(f, 3, 1);
     const s = (o) => st.schedule.push({ id: ++st.seq, idea_id: null, note: null, cook_id: null, participants: [], ...o });
-    s({ date: day(5), slot: 'afternoon', kind: 'travel', title: 'Drive to Hinterzarten', note: 'Key box code in the group chat' });
     s({ date: day(5), slot: 'dinner', kind: 'meal', title: 'Cook: pasta (easy first night)', cook_id: 2 });
     s({ date: day(6), slot: 'morning', kind: 'activity', title: 'Lake Titisee winter walk', idea_id: b, participants: [] });
     s({ date: day(6), slot: 'afternoon', kind: 'downtime', title: 'Sauna & nap' });
@@ -60,12 +59,20 @@
     bring('Snowshoes (or rent there)', '4 pairs', 'gear', null, 0, null, g); bring('Gaiters', null, 'gear', null, 0, null, g); bring('Board games', null, 'gear', 4, 1);
     bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1);
     bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3); bring('Coffee & tea', null, 'food', null); bring('Bluetooth speaker', null, 'gear', 1, 1);
+    ensureTransit(st);
     ensureCards(st);
     return st;
   }
   // like the real server: every plan entry has an idea behind it, typed ones a hidden one
+  function ensureTransit(st) {
+    const old = st.schedule.filter(x => x.auto);
+    st.schedule = st.schedule.filter(x => !x.auto);
+    for (const s of st.stays) for (const [auto, date, slot, word] of [['checkin', s.start_date, 'afternoon', 'Check-in'], ['checkout', s.end_date, 'morning', 'Check-out']]) {
+      if (date) st.schedule.push({ id: ++st.seq, idea_id: null, note: null, cook_id: null, participants: [], slot, ...old.find(x => x.stay_id === s.id && x.auto === auto), date, kind: 'travel', title: `${word}: ${String(s.address || s.name).split(',')[0]}`, stay_id: s.id, auto });
+    }
+  }
   function ensureCards(st) {
-    for (const x of st.schedule) if (!st.ideas.some(i => i.id === x.idea_id) && !/^no (breakfast|lunch)/i.test(x.title)) {
+    for (const x of st.schedule) if (!x.auto && !st.ideas.some(i => i.id === x.idea_id) && !/^no (breakfast|lunch)/i.test(x.title)) {
       const id = ++st.seq;
       st.ideas.push({ id, title: x.title.replace(/^cook\s*:\s*/i, ''), kind: x.kind !== 'meal' ? 'activity' : /^cook/i.test(x.title) ? 'food' : 'restaurant', dogs: 'unknown', weather: 'any', created_by: 1, hidden: 1, archived: 1, worked: 1 });
       x.idea_id = id;
@@ -422,6 +429,7 @@
   // Answers are deep copies, like JSON over the network: the app must never hold live references to demo state.
   const copy = x => JSON.parse(JSON.stringify(x));
   window.DEMO_API = async (method, path, body) => {
+    if (method !== 'GET' && /^\/api\/(stays|setup)/.test(path)) setTimeout(() => { ensureTransit(st); save(); });
     if (path === '/api/join') return copy({ token: 'demo', member: st.members[0] });
     for (const [m, re, fn] of routes) {
       const hit = method === m && path.match(re);

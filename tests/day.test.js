@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayStops, dayRoute, numbers } from '../public/day.js';
+import { dayStops, dayRoute, homes, numbers, townOf } from '../public/day.js';
 import { openDb } from '../db.js';
 import { workOutQueue } from '../workout.js';
 
@@ -19,11 +19,37 @@ test('unsaid places: eating in and chilling at the stay, the rest where we just 
   assert.deepEqual(r.spots.map(s => numbers(s.stops.map(q => q.n))), ['1, 5, 6', '2–4']);
   assert.deepEqual(r.legs.map(l => [l.from.name, l.to.name]), [['Black Forest', 'Triberg'], ['Triberg', 'Black Forest']]);
 });
-test('moving day: old stay in the morning, new stay from the drive on; skipped meals are no stop', () => {
-  const d = o => ({ date: '2026-12-31', ...o });
-  const stops = dayStops({ date: '2026-12-31', stays: [A, B], ideas: [], schedule: [
-    x(1, 'breakfast', 'Breakfast', d({ kind: 'meal' })), x(2, 'lunch', 'No lunch (brunch)', d({ kind: 'downtime' })), x(3, 'afternoon', 'Drive over', d({ kind: 'travel' })), x(4, 'dinner', 'Cook: raclette', d({ kind: 'meal' }))] });
-  assert.deepEqual(names(stops), ['1 Black Forest?', '2 Vosges?', '3 Vosges?']);
+const auto = (id, date, slot, kind, stay) => ({ id, date, slot, title: kind, kind: 'travel', auto: kind, stay_id: stay.id });
+test('moving day: old stay until check-out, on the way, new stay from check-in', () => {
+  const date = '2026-12-31', d = o => ({ date, ...o });
+  const stops = dayStops({ date, stays: [A, B], ideas: [{ id: 9, title: 'Colmar', lat: 48.08, lng: 7.36 }], schedule: [
+    x(1, 'dinner', 'Cook: raclette', d({ kind: 'meal' })), x(2, 'lunch', 'Colmar', d({ idea_id: 9 })), x(3, 'breakfast', 'Breakfast', d({ kind: 'meal' })),
+    x(4, 'afternoon', 'Walk around', d()), auto(5, date, 'morning', 'checkout', A), auto(6, date, 'afternoon', 'checkin', B)] });
+  assert.deepEqual(names(stops), ['1 Black Forest?', '2 Black Forest', '3 Colmar', '4 Vosges', '5 Vosges?', '6 Vosges?']);
+  assert.deepEqual(dayRoute(stops, homes(date, [A, B]).morning).legs.map(l => `${l.from.name}>${l.to.name}`), ['Black Forest>Colmar', 'Colmar>Vosges']);
+});
+test('first and last day: not at the stay before check-in or after check-out', () => {
+  const first = dayStops({ date: '2026-12-28', stays: [A], schedule: [x(1, 'lunch', 'Motorway lunch', { date: '2026-12-28', kind: 'meal' }), auto(2, '2026-12-28', 'afternoon', 'checkin', A)] });
+  assert.deepEqual(first.map(s => s.name), [undefined, 'Black Forest']);
+  assert.equal(homes('2026-12-28', [A]).morning, null);
+  assert.equal(homes('2026-12-31', [A]).evening, null);
+});
+test('the town is enough', () => {
+  const t = address => townOf({ name: 'Cabin', address });
+  assert.deepEqual(['Hinterzarten', 'Adlerweg 3, 79856 Hinterzarten, Germany', 'Gérardmer, Vosges, France', '12 Rue du Lac, 88400 Gérardmer', ''].map(t), ['Hinterzarten', 'Hinterzarten', 'Gérardmer', 'Gérardmer', 'Cabin']);
+});
+test('check-in and check-out always exist and follow the stay', () => {
+  const db = openDb(), id = db.addStay({ name: 'Cabin', address: '79856 Hinterzarten', start_date: '2026-12-28', end_date: '2026-12-31' });
+  const plan = () => db.state().schedule.map(s => `${s.date} ${s.slot} ${s.title}`);
+  assert.deepEqual(plan(), ['2026-12-28 afternoon Check-in: Hinterzarten', '2026-12-31 morning Check-out: Hinterzarten']);
+  const [inn] = db.state().schedule;
+  assert.throws(() => db.deleteSchedule(inn.id), /always stay/);
+  assert.throws(() => db.updateSchedule(inn.id, { date: '2026-12-29' }), /follow the dates/);
+  db.updateSchedule(inn.id, { slot: 'evening', note: 'key box' });
+  db.updateStay(id, { start_date: '2026-12-29' });
+  assert.deepEqual([plan()[0], db.state().schedule[0].note, db.state().ideas.length], ['2026-12-29 evening Check-in: Hinterzarten', 'key box', 0]);
+  db.deleteStay(id);
+  assert.deepEqual(plan(), []);
 });
 test('typed entries get a hidden card that follows them', () => {
   const db = openDb(), me = db.join('Ann').id;
