@@ -87,6 +87,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     return { ...st, weather, me: req.me.id, ai: ai.aiEnabled() };
   }));
 
+  app.put('/api/me', wrap(req => { db.setEmoji(req.me.id, req.body?.emoji); notify(); }));
   app.get('/api/links', wrap(() => db.links()));
 
   // whoever knows the admin password adds people; they get in by their link
@@ -118,7 +119,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     await requireAdmin(req);
     const name = String(req.body.name || '').trim().slice(0, 30);
     if (db.links().some(m => m.name.toLowerCase() === name.toLowerCase())) fail(409, `${name} is already in`);
-    const m = db.join(name, String(req.body.emoji || '').slice(0, 8));
+    const m = db.join(name); // they pick their animal on first use
     notify();
     return { id: m.id };
   }));

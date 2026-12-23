@@ -256,6 +256,7 @@ function render() {
   const app = $('#app');
   if (!store.token) return renderJoin(app);
   if (!S) { app.innerHTML = '<div class="empty"><span class="spinner"></span></div>'; return; }
+  if (me()?.picked === 0) return renderPickAnimal(app);
   if (S.trip && !S.trip.setup_done) { ui.setupView = true; return renderSetup(app); }
   ui.setupView = false;
   const days = tripDays();
@@ -317,6 +318,18 @@ function renderJoin(app) {
       connectLive();
     } catch (e) { toast(e.message, true); }
   };
+}
+
+/** First visit through a link: choose your animal, once. */
+function renderPickAnimal(app) {
+  if ($('.pickanimal', app)) return; // live updates must not redraw under the finger
+  app.innerHTML = `
+    <div class="join pickanimal">
+      <h1>Hi ${esc(me().name)}!</h1>
+      <p class="muted" style="text-align:center">Pick your animal</p>
+      <div class="emoji-grid">${EMOJIS.map(e => `<button data-e="${e}" aria-label="Animal ${e}">${e}</button>`).join('')}</div>
+    </div>`;
+  app.querySelectorAll('[data-e]').forEach(b => b.onclick = () => act(() => api('PUT', '/api/me', { emoji: b.dataset.e })));
 }
 
 // ----- onboarding: tell the app about the trip, it sets itself up -----
@@ -1489,7 +1502,6 @@ async function adminSheet() {
     <p class="muted">Tick who belongs together. Tick one person alone to take them out of their group.</p>
     <div class="section-title">${icon('add')} Add a person</div>
     <label for="a-name">Their name</label><input id="a-name" maxlength="30" placeholder="e.g. Alex">
-    <label for="a-emoji">Animal</label><select id="a-emoji">${opts(EMOJIS.map(e => [e, e]), EMOJIS[S.members.length % EMOJIS.length])}</select>
     <p class="muted">Then send them their link. They need no password or trip code.</p>
     <div class="actions"><button class="btn ghost" id="a-back">Back</button><button class="btn ember" id="a-save">Add</button></div>
   `, el => {
@@ -1514,7 +1526,7 @@ async function adminSheet() {
     $('#a-save', el).onclick = () => {
       const name = $('#a-name', el).value.trim();
       if (!name) return toast('Who is it?', true);
-      admin('/api/members', { name, emoji: $('#a-emoji', el).value }, `${name} added`);
+      admin('/api/members', { name }, `${name} added`);
     };
   });
 }
@@ -1618,7 +1630,7 @@ function settingsSheet() {
       </div>`).join('')}
     <button class="btn light block" id="add-stay">${icon('add')} Add stay</button>
     <div class="section-title">You</div>
-    <div class="card"><div class="row"><span style="font-size:1.6rem">${m?.emoji}</span><b class="grow">${esc(m?.name)}</b><button class="btn small ghost" id="logout">Switch person</button></div></div>
+    <div class="card"><div class="row"><span style="font-size:1.6rem">${m?.emoji}</span><b class="grow">${esc(m?.name)}</b></div></div>
     <div class="section-title">${icon('link')} Re-join links</div>
     <p class="muted">For a new phone or after logging out. Whoever opens a link is that person, so send it only to them.</p>
     <div class="card" id="t-links" style="padding:0.25rem 0.9rem"><p class="muted">Loading…</p></div>
@@ -1667,7 +1679,6 @@ function settingsSheet() {
     $('#add-stay', el).onclick = async () => { await act(() => api('POST', '/api/stays', { name: 'New stay' })); settingsSheet(); };
     $('#demo-onboard', el)?.addEventListener('click', async () => { window.DEMO_EMPTY(); await refresh({ force: true }); close(); });
     $('#demo-reset', el)?.addEventListener('click', async () => { window.DEMO_RESET(); ui.day = null; await refresh(); close(); toast('Sample data reset'); });
-    $('#logout', el).onclick = () => { store.token = null; S = null; ls.del('state'); $('#sheet-root').innerHTML = ''; render(); };
   });
 }
 

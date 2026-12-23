@@ -88,6 +88,8 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'each')) db.exec('ALTER TABLE bring ADD COLUMN each INTEGER DEFAULT 0');
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'team')) db.exec('ALTER TABLE members ADD COLUMN team INTEGER');
+  // existing people chose their animal when they joined
+  if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'picked')) db.exec('ALTER TABLE members ADD COLUMN picked INTEGER DEFAULT 1');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
@@ -116,14 +118,15 @@ export function openDb(path = ':memory:') {
       if (!name) throw new Error('name required');
       const existing = db.prepare('SELECT * FROM members WHERE name = ?').get(name);
       if (existing) {
-        if (emoji) db.prepare('UPDATE members SET emoji = ? WHERE id = ?').run(emoji, existing.id);
+        if (emoji) db.prepare('UPDATE members SET emoji = ?, picked = 1 WHERE id = ?').run(emoji, existing.id);
         return { ...existing, emoji: emoji || existing.emoji };
       }
       const token = crypto.randomBytes(24).toString('hex');
-      const id = insert('members', { name, emoji: emoji || '🙂', token });
+      const id = insert('members', { name, emoji: emoji || '🙂', token, picked: emoji ? 1 : 0 });
       return db.prepare('SELECT * FROM members WHERE id = ?').get(id);
     },
     links: () => db.prepare('SELECT id, name, emoji, token FROM members ORDER BY id').all(),
+    setEmoji: (id, emoji) => db.prepare('UPDATE members SET emoji = ?, picked = 1 WHERE id = ?').run(String(emoji || '🙂').slice(0, 8), id),
     memberByToken: token => (token ? db.prepare('SELECT * FROM members WHERE token = ?').get(token) : undefined),
     checkin(memberId, { text, lat, lng }) {
       db.prepare("UPDATE members SET checkin_text = ?, checkin_lat = ?, checkin_lng = ?, checkin_at = datetime('now') WHERE id = ?")
@@ -291,7 +294,7 @@ export function openDb(path = ':memory:') {
         })(),
         ai_tips: JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get('ai_tips')?.value || '[]'),
         stays: db.prepare('SELECT * FROM stays ORDER BY start_date IS NULL, start_date, id').all(),
-        members: db.prepare('SELECT id, name, emoji, team, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
+        members: db.prepare('SELECT id, name, emoji, picked, team, checkin_text, checkin_lat, checkin_lng, checkin_at FROM members ORDER BY id').all(),
         ideas,
         schedule: db.prepare('SELECT * FROM schedule ORDER BY date, id').all()
           .map(s => ({ ...s, participants: JSON.parse(s.participants || '[]') })),

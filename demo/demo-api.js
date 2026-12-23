@@ -363,7 +363,7 @@
       if (!b.name) throw err('name required');
       if (st.members.some(m => m.name.toLowerCase() === b.name.toLowerCase())) throw err(`${b.name} is already in`, 409);
       const id = Math.max(...st.members.map(m => m.id)) + 1;
-      st.members.push({ id, name: b.name, emoji: b.emoji || '🙂', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null });
+      st.members.push({ id, name: b.name, emoji: '🙂', checkin_text: null, checkin_lat: null, checkin_lng: null, checkin_at: null });
       return { id };
     }],
     ['POST', /^\/api\/admin\/check$/, () => {}],
@@ -378,6 +378,7 @@
       st.votes = st.votes.filter(v => v.member_id !== id);
       for (const x of st.bring) if (x.assignee_id === id) { x.assignee_id = null; x.done = 0; }
     }],
+    ['PUT', /^\/api\/me$/, (b) => { Object.assign(find(st.members, 1), { emoji: b.emoji, picked: 1 }); }],
     ['GET', /^\/api\/links$/, () => st.members.map(({ id, name, emoji }) => ({ id, name, emoji, token: `demo-${id}` }))],
     ['PUT', /^\/api\/group$/, (b) => {
       const mates = (b.member_ids || []).map(Number).filter(x => x !== 1);
