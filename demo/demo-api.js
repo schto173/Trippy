@@ -359,6 +359,7 @@
     }],
     ['PATCH', /^\/api\/bring\/(\d+)$/, (b, id) => { const x = clean(b); if ('done' in x) x.done = x.done ? 1 : 0; Object.assign(find(st.bring, id), x); }],
     ['DELETE', /^\/api\/bring\/(\d+)$/, (b, id) => { st.bring = st.bring.filter(x => x.id !== id); }],
+    ['GET', /^\/api\/links$/, () => st.members.map(({ id, name, emoji }) => ({ id, name, emoji, token: `demo-${id}` }))],
     ['PUT', /^\/api\/group$/, (b) => {
       const mates = (b.member_ids || []).map(Number).filter(x => x !== 1);
       const old = st.members[0].team, team = Math.max(0, ...st.members.map(m => m.team || 0)) + 1;

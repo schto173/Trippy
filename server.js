@@ -86,6 +86,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     return { ...st, weather, me: req.me.id, ai: ai.aiEnabled() };
   }));
 
+  app.get('/api/links', wrap(() => db.links()));
+
   // Trip + stays
   app.patch('/api/trip', wrap(req => {
     const b = req.body || {};

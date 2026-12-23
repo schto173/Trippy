@@ -1,3 +1,4 @@
+import { rejoinLink, rejoinToken } from './rejoin.js';
 import { groupIds, personalList, itemKey } from './group.js';
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
@@ -1473,6 +1474,43 @@ function bringForm(b = {}) {
   });
 }
 
+async function showLinks(box) {
+  let links;
+  try { links = await api('GET', '/api/links'); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  // mine first
+  links.sort((a, b) => (b.id === S.me) - (a.id === S.me));
+  box.innerHTML = links.map(m => `<div class="bring-row">
+    <div class="grow t">${m.emoji} ${esc(m.name)}${m.id === S.me ? ' <span class="muted">(you)</span>' : ''}</div>
+    <button class="btn small light" data-send="${m.id}" aria-label="Send ${esc(m.name)}'s link">${icon('link')} Send</button>
+  </div>`).join('');
+  box.querySelectorAll('[data-send]').forEach(b => b.onclick = async () => {
+    const m = links.find(x => x.id === Number(b.dataset.send));
+    const url = rejoinLink(location.origin, m.token);
+    try {
+      if (navigator.share) await navigator.share({ title: S.trip_name, text: `${m.name}, your link to ${S.trip_name}:`, url });
+      else { await navigator.clipboard.writeText(url); toast('Link copied'); }
+    } catch (e) {
+      // share sheet closed, or no clipboard here: show the link to copy by hand
+      if (e.name !== 'AbortError') b.parentNode.insertAdjacentHTML('afterend', `<input readonly value="${esc(url)}" aria-label="Link for ${esc(m.name)}">`);
+    }
+  });
+}
+
+/** Opened from a re-join link: become that person, if the link is still good. */
+async function useRejoinLink() {
+  const token = rejoinToken(location.hash);
+  if (!token || DEMO) return;
+  history.replaceState(null, '', '/');
+  const res = await fetch('/api/state', { headers: { 'x-token': token } }).catch(() => null);
+  if (!res?.ok) return toast(res ? 'That link no longer works' : 'No connection, open the link again later', true);
+  store.token = token;
+  S = null; ls.del('state');
+  render();
+  await refresh({ force: true });
+  connectLive();
+}
+window.addEventListener('hashchange', useRejoinLink);
+
 function settingsSheet() {
   const m = me();
   sheet(`
@@ -1502,12 +1540,16 @@ function settingsSheet() {
     <button class="btn light block" id="add-stay">${icon('add')} Add stay</button>
     <div class="section-title">You</div>
     <div class="card"><div class="row"><span style="font-size:1.6rem">${m?.emoji}</span><b class="grow">${esc(m?.name)}</b><button class="btn small ghost" id="logout">Switch person</button></div></div>
+    <div class="section-title">${icon('link')} Re-join links</div>
+    <p class="muted">For a new phone or after logging out. Whoever opens a link is that person, so send it only to them.</p>
+    <div class="card" id="t-links" style="padding:0.25rem 0.9rem"><p class="muted">Loading…</p></div>
     ${DEMO ? '<button class="btn light block" id="demo-reset">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
     <p class="muted">Install: Chrome menu ⋮ → “Add to Home screen”.</p>
     ${S.schedule.length ? '' : `<button class="btn ghost block" id="t-redo" style="margin-top:0.5rem">${icon('sparkle')} Run the trip setup again</button>`}
     <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn ember" id="t-save">Save trip details</button></div>
   `, (el, close) => {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
+    showLinks($('#t-links', el));
     $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {
       await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved');
@@ -1914,3 +1956,4 @@ if (shared.has('text') || shared.has('url') || shared.has('title')) {
 
 render();
 refresh();
+useRejoinLink();

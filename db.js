@@ -123,6 +123,7 @@ export function openDb(path = ':memory:') {
       const id = insert('members', { name, emoji: emoji || '🙂', token });
       return db.prepare('SELECT * FROM members WHERE id = ?').get(id);
     },
+    links: () => db.prepare('SELECT id, name, emoji, token FROM members ORDER BY id').all(),
     memberByToken: token => (token ? db.prepare('SELECT * FROM members WHERE token = ?').get(token) : undefined),
     checkin(memberId, { text, lat, lng }) {
       db.prepare("UPDATE members SET checkin_text = ?, checkin_lat = ?, checkin_lng = ?, checkin_at = datetime('now') WHERE id = ?")

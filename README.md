@@ -41,6 +41,9 @@ Optional: **⋯ → Find a photo** on an idea. It comes from the linked page or 
 ### Groups and packing
 **Bring → Who do you pack with?** puts people (a family, a couple) in one group: what one of them says they bring shows for all as "we bring". Voting stays per person. Items are either **one for all** or **each person** (on everyone's own list once, however many activities need it).
 
+### Re-join links
+**⚙ → Re-join links**: every member can send their own or anyone else's link. Opening it signs that phone in as that person, without the trip code, so send it only to them.
+
 ### Parking
 Optional per idea (**⋯ → Edit → Parking**: a name or a Google Maps link). When set, **Go**, **Navigate** and "go there" lead to the parking. Komoot routes fill it in by themselves.
 
