@@ -8,7 +8,7 @@ const names = {
   pin: 'map-pin', nav: 'navigation', link: 'link', clock: 'clock', euro: 'euro', dog: 'dog', nodog: 'ban', home: 'house',
   left: 'chevron-left', right: 'chevron-right', mic: 'mic', speak: 'volume-2', sparkle: 'sparkles', edit: 'pencil',
   users: 'users', hand: 'hand', cart: 'shopping-cart', trash: 'trash-2', archive: 'archive', locate: 'locate-fixed',
-  eye: 'eye', x: 'x', list: 'list-checks', crown: 'crown',
+  eye: 'eye', 'down-small': 'chevron-down', install: 'smartphone', fit: 'maximize', x: 'x', list: 'list-checks', crown: 'crown',
 };
 const out = {};
 for (const [k, file] of Object.entries(names)) {

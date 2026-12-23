@@ -73,7 +73,10 @@ function setMode(m) {
 // ---------- speech ----------
 function speak(text, onend) {
   if (!('speechSynthesis' in window)) { toast('Read aloud is not available on this phone', true); return onend?.(); }
+  const again = speechSynthesis.speaking && speak.last === text;
   speechSynthesis.cancel();
+  speak.last = text;
+  if (again && !onend) return; // second tap on the same button stops it
   const u = new SpeechSynthesisUtterance(text);
   u.lang = navigator.language || 'en';
   u.rate = 0.95;
@@ -129,7 +132,7 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   }).catch(() => { throw new Error('No connection, try again when you have signal'); });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/api/join') { store.token = null; render(); throw new Error(data.error || 'Please join again'); }
+  if (res.status === 401 && path !== '/api/join') { store.token = null; S = null; ls.del('state'); render(); throw new Error(data.error || 'Please join again'); }
   if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
   return data;
 }
@@ -140,16 +143,19 @@ async function api(method, path, body) {
  * Otherwise (someone else's change) wait while the user is typing, talking or moving the map, then redraw.
  */
 let pendingRender = false;
+let refreshSeq = 0; // only the newest answer counts, late ones are dropped
+let forceNext = false;
 async function refresh({ force = false } = {}) {
   if (!store.token) return;
+  forceNext ||= force;
+  const seq = ++refreshSeq;
   const before = JSON.stringify(S) + online;
-  try {
-    S = await api('GET', '/api/state');
-    online = true;
-    ls.set('state', JSON.stringify(S));
-  } catch {
-    online = false;
-  }
+  let fresh = null, ok = false;
+  try { fresh = await api('GET', '/api/state'); ok = true; } catch { /* offline */ }
+  if (!store.token || seq !== refreshSeq) return;
+  force = forceNext; forceNext = false;
+  online = ok;
+  if (ok) { S = fresh; ls.set('state', JSON.stringify(S)); }
   if (JSON.stringify(S) + online === before && !pendingRender) return;
   if (ui.setupView && !S?.trip?.setup_done) return; // don't wipe the onboarding form; it redraws itself
   const sheetOpen = $('#sheet-root').children.length > 0;
@@ -158,9 +164,22 @@ async function refresh({ force = false } = {}) {
   render();
 }
 
+/** Show the result of a tap at once, tell the server after; if that fails the real state comes back. */
+async function quick(change, send, okMsg, undo) {
+  refreshSeq++; // an answer already on its way is older than this tap
+  navigator.vibrate?.(8);
+  const old = JSON.stringify(S);
+  change();
+  if (!$('#sheet-root').children.length) render();
+  try { await send(); if (okMsg) toast(okMsg, false, undo); }
+  catch (e) { toast(e.message, true); S = JSON.parse(old); render(); }
+  await refresh({ force: true });
+}
+
 async function act(fn, okMsg) {
   try {
     const r = await fn();
+    sheetDirty = false;
     if (okMsg) toast(okMsg);
     await refresh({ force: true });
     return r;
@@ -175,22 +194,30 @@ const isBusy = () => {
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !isBusy() && !$('#sheet-root').children.length) { pendingRender = false; render(); } }, 50));
 
 // Live updates: the server pushes a ping on every change by anyone (Server-Sent Events)
+let live = null;
 function connectLive() {
   if (DEMO) { window.DEMO_CHANGED = () => refresh(); window.DEMO_NOTICE = msg => toast(msg); return; }
+  live?.close(); // one connection, also after opening another link
   if (!('EventSource' in window) || !store.token) return;
-  const es = new EventSource(`/api/events?token=${encodeURIComponent(store.token)}`);
+  const es = live = new EventSource(`/api/events?token=${encodeURIComponent(store.token)}`);
   let t = null;
   es.onmessage = () => { clearTimeout(t); t = setTimeout(() => refresh(), 150); };
   es.onopen = () => refresh();
 }
 
-function toast(msg, err = false) {
+function toast(msg, err = false, undo = null) {
   const el = document.createElement('div');
-  el.textContent = msg;
-  el.setAttribute('role', 'status');
+  el.append(msg);
+  el.setAttribute('role', err ? 'alert' : 'status');
   if (err) el.className = 'err';
-  $('#toast').append(el);
-  setTimeout(() => el.remove(), err ? 4500 : 2600);
+  if (undo) {
+    const b = document.createElement('button');
+    b.textContent = 'Undo';
+    b.onclick = () => { el.remove(); undo(); };
+    el.append(b);
+  }
+  $('#toast').replaceChildren(el); // one at a time
+  setTimeout(() => el.remove(), err || undo ? 4500 : 2600);
 }
 
 // ---------- helpers ----------
@@ -207,7 +234,7 @@ const ago = iso => {
   const min = Math.round((Date.now() - new Date(iso.replace(' ', 'T') + 'Z')) / 60000);
   return min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} d ago`;
 };
-const names = ids => ids.map(id => member(id)?.name).filter(Boolean).join(', ');
+const pts = n => `${n} pt${Math.abs(n) === 1 ? '' : 's'}`;
 
 function tripDays() {
   const dated = S.stays.filter(s => s.start_date && s.end_date);
@@ -228,7 +255,6 @@ const paired = () => myGroup().length > 1;
 const personal = () => personalList(S.bring, S.packed || []);
 const iPacked = (name, id = S.me) => (S.packed || []).some(p => p.member_id === id && p.item === itemKey(name));
 const tickItem = (name, id = S.me) => api('POST', '/api/packed', { item: name, member_id: id, packed: !iPacked(name, id) });
-const faces = ids => ids.map(id => member(id)?.emoji).join('');
 const eachSwitch = (attr, on) => `<button type="button" class="eachsw ${on ? 'on' : ''}" ${attr} aria-pressed="${!!on}">${icon(on ? 'users' : 'bring')} ${on ? 'Each person' : 'One for all'}</button>`;
 const myVote = i => i.votes.find(v => v.member_id === S.me) || { value: 0, star: 0 };
 function similarIdeas(title) {
@@ -244,15 +270,31 @@ function daySpeech(d) {
   const parts = [`${fmtDay(d, true)}. ${st ? `Staying at ${st.name}.` : ''}${wx(d) ? ` Weather: ${WX[wx(d)][1]}.` : ''}`];
   for (const sl of SLOTS) {
     const its = items.filter(i => i.slot === sl.id);
-    parts.push(its.length ? its.map(x => `${sl.label}: ${x.title}.${x.note ? ` ${x.note}.` : ''}`).join(' ') : `${sl.label}: nothing yet.`);
+    if (its.length) parts.push(its.map(x => `${sl.label}: ${x.title}.${x.note ? ` ${x.note}.` : ''}`).join(' '));
   }
+  // the gaps in one breath, not one sentence each
+  const free = SLOTS.filter(sl => !items.some(i => i.slot === sl.id)).map(sl => sl.label.toLowerCase());
+  if (free.length) parts.push(items.length ? `Still free: ${free.join(', ')}.` : 'Nothing planned yet.');
   return parts.join(' ');
 }
 
 // ---------- render ----------
+// sections the person opened or closed stay that way when others change something
+const openState = new Map();
+document.addEventListener('toggle', e => { if (e.target.dataset?.key) openState.set(e.target.dataset.key, e.target.open); }, true);
+const keepOpen = (key, byDefault = false) => `data-key="${key}" ${openState.get(key) ?? byDefault ? 'open' : ''}`;
+
 function render() {
   const y = window.scrollY;
-  requestAnimationFrame(() => window.scrollTo(0, y));
+  // a redraw replaces every element, so put the focus back (matters for TalkBack and keyboards)
+  const had = document.activeElement?.closest?.('#app button, #app [role=button]');
+  const same = had && { data: JSON.stringify(had.dataset) };
+  requestAnimationFrame(() => {
+    window.scrollTo(0, y);
+    if (same && same.data !== '{}' && document.activeElement === document.body) {
+      [...document.querySelectorAll('#app button, #app [role=button]')].find(b => JSON.stringify(b.dataset) === same.data)?.focus({ preventScroll: true });
+    }
+  });
   const app = $('#app');
   if (!store.token) return renderJoin(app);
   if (!S) { app.innerHTML = '<div class="empty"><span class="spinner"></span></div>'; return; }
@@ -271,22 +313,22 @@ function render() {
     <header class="top">
      <div class="toprow">
       <h1>${esc(S.trip_name)}<span class="sub">${sub} · ${S.members.map(x => x.emoji).join(' ')}</span></h1>
-      <button class="icon-btn ${easy ? 'on' : ''}" data-act="easy" aria-label="${easy ? 'Turn off easy view' : 'Turn on easy view: large text'}" aria-pressed="${easy}">${icon('eye')}</button>
       <button class="icon-btn" data-act="settings" aria-label="Trip settings">${icon('settings')}</button>
      </div>
-     <div class="modebar" role="group" aria-label="App mode">
+    </header>
+    <div class="modewrap"><div class="modebar" role="group" aria-label="App mode">
       <button class="${m === 'planning' ? 'on' : ''}" data-mode="planning" aria-pressed="${m === 'planning'}">${icon('idea')} Planning</button>
       <button class="${m === 'trip' ? 'on' : ''}" data-mode="trip" aria-pressed="${m === 'trip'}">${icon('hike')} On the trip</button>
-     </div>
-    </header>
+    </div></div>
     ${online ? '' : '<div class="banner">Offline: showing the last saved plan</div>'}
-    ${DEMO ? '<div class="banner">Preview with sample data and simulated AI. You are 🦊 Alex.</div>' : ''}
+    ${DEMO ? '<div class="banner">Preview · sample data, simulated AI</div>' : ''}
     <main id="view"></main>
 
     <nav class="tabbar ${easy || ls.get('voice') === '1' ? 'with-ask' : ''}" aria-label="Sections">
       ${tabs.map(([id, ic, l], n) => `${n === 2 && (easy || ls.get('voice') === '1') ? `<button class="ask" data-act="assistant" aria-label="Voice assistant: reads this screen and listens">${icon('mic')}<span>Ask</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
     </nav>`;
   ({ today: renderToday, ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
+  showDay();
 }
 
 function renderJoin(app) {
@@ -328,7 +370,9 @@ function renderPickAnimal(app) {
       <h1>Hi ${esc(me().name)}!</h1>
       <p class="muted" style="text-align:center">Pick your animal</p>
       <div class="emoji-grid">${EMOJIS.map(e => `<button data-e="${e}" aria-label="Animal ${e}">${e}</button>`).join('')}</div>
+      <button class="switch ${isEasy() ? 'on' : ''}" id="p-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view<small>Large text, strong contrast, read aloud</small></span></button>
     </div>`;
+  $('#p-easy').onclick = e => { setEasy(!isEasy()); e.currentTarget.classList.toggle('on', isEasy()); e.currentTarget.setAttribute('aria-pressed', isEasy()); };
   app.querySelectorAll('[data-e]').forEach(b => b.onclick = () => act(() => api('PUT', '/api/me', { emoji: b.dataset.e })));
 }
 
@@ -459,18 +503,22 @@ function composeBox() {
         <button class="btn light" data-act="manual-idea">${icon('edit')} Type</button>
       </div>
     </div>`;
+  // one line until you use it, then it opens up
+  const draft = ls.get('draft') || '';
   return `
-    <div class="card compose">
-      <div class="row" style="align-items:flex-start">
+    <div class="card compose slim ${draft || !S.ai ? 'used' : ''}">
+      <div class="row field">
         <label for="magic" class="sr">New idea</label>
-        <textarea id="magic" class="grow" placeholder="${easy ? 'Tap the microphone and talk…' : 'Paste a link, type, or tap the mic and just talk…'}">${esc(ls.get('draft') || '')}</textarea>
-        <button class="mic ${easy ? 'big' : ''}" data-act="mic" aria-label="Start talking">${icon('mic')}</button>
+        <textarea id="magic" class="grow" rows="1" placeholder="Add an idea: link, text or voice">${esc(draft)}</textarea>
+        <button class="mic" data-act="mic" aria-label="Start talking">${icon('mic')}</button>
       </div>
-      <div class="row" style="margin-top:0.6rem">
-        <button class="btn ember grow" data-act="magic" ${S.ai ? '' : 'disabled'}>${icon('sparkle')} ${easy ? 'Make ideas' : 'Add idea(s)'}</button>
-        <button class="btn light" data-act="manual-idea" aria-label="Add manually">${icon('edit')}${easy ? ' Type' : ''}</button>
+      <div class="more">
+        <div class="row">
+          <button class="btn light" data-act="manual-idea">${icon('edit')} By hand</button>
+          <button class="btn ember grow" data-act="magic" ${S.ai ? '' : 'disabled'}>${icon('sparkle')} Add</button>
+        </div>
+        <p class="hint">${S.ai ? 'Several ideas at once are fine, they get split up.' : 'AI is off on the server, so add ideas by hand.'}</p>
       </div>
-      <p class="hint">${S.ai ? 'Talk freely: several ideas at once are fine, they get split up.' : 'AI is off on the server, add manually.'}</p>
     </div>`;
 }
 
@@ -484,47 +532,48 @@ function renderIdeas(view) {
   const scheduled = new Set(S.schedule.map(s => s.idea_id));
   // what I voted on shrinks to a title at the bottom; tap it to get the card back
   const voted = ideas.filter(i => !unvoted.includes(i) && !i.archived);
-  const card = i => ideaCard(i, ideas.indexOf(i), scheduled.has(i.id));
+  // the rank is over all ideas, whatever is filtered
+  const card = i => ideaCard(i, live.indexOf(i), scheduled.has(i.id));
   const big = ideas.filter(i => !voted.includes(i));
   const planning = mode() === 'planning';
   view.innerHTML = `
     ${composeBox()}
-    ${planning && live.length ? `<div class="card votecount">
-      <div class="row"><b class="grow">${unvoted.length ? `${unvoted.length} idea${unvoted.length > 1 ? 's' : ''} waiting for your vote` : 'You voted on every idea'}</b>
-      ${unvoted.length ? '' : icon('check')}</div>
+    ${planning && live.length ? `<div class="votecount">
+      <div class="row"><b class="grow">${unvoted.length ? `${unvoted.length} idea${unvoted.length > 1 ? 's' : ''} to vote on` : `${icon('check')} You voted on every idea`}</b>
+        <span class="muted" aria-label="Votes so far per person">${S.members.map(mm => `${mm.emoji}${live.filter(i => i.votes.some(v => v.member_id === mm.id)).length}`).join(' ')}</span></div>
       <div class="progress"><div style="width:${(100 * (live.length - unvoted.length)) / live.length}%"></div></div>
-      <div class="muted" style="margin-top:0.35rem">${S.members.map(mm => `${mm.emoji} ${live.filter(i => i.votes.some(v => v.member_id === mm.id)).length}/${live.length}`).join(' · ')}</div>
     </div>` : ''}
-    <div class="chips" role="group" aria-label="Filter by stay">
-      <button class="chip ${ui.stayFilter === 'all' ? 'on' : ''}" data-stay="all">All stays</button>
-      ${S.stays.map(s => `<button class="chip ${ui.stayFilter === String(s.id) ? 'on' : ''}" data-stay="${s.id}"><span style="width:.6rem;height:.6rem;border-radius:50%;background:${stayColor(s)}"></span>${esc(s.name)}</button>`).join('')}
+    <div class="chips" role="group" aria-label="Filter ideas">
+      ${S.stays.length > 1 ? `<label class="chip pickchip ${ui.stayFilter === 'all' ? '' : 'on'}"><span class="sr">Stay</span><select id="stayfilter">${opts([['all', 'All stays'], ...S.stays.map(s => [s.id, s.name])], ui.stayFilter)}</select>${icon('down-small')}</label>` : ''}
+      ${[['all', '', 'All'], ['activity', 'hike', 'Things to do'], ['food', 'food', 'Food']].map(([k, ic, l]) =>
+        `<button class="chip ${ui.kindFilter === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${ui.kindFilter === k}">${ic ? icon(ic) : ''}${l}</button>`).join('')}
+      ${S.ideas.some(i => i.archived) ? `<button class="chip ${ui.showArchived ? 'on' : ''}" data-act="archived" aria-pressed="${ui.showArchived}">${icon('archive')}Archived</button>` : ''}
     </div>
     ${S.stays.filter(s => String(s.id) === ui.stayFilter).map(stayLinks).join('')}
-    <div class="chips" role="group" aria-label="Filter by type">
-      ${[['all', '', 'Everything'], ['activity', 'hike', 'Things to do'], ['food', 'food', 'Food']].map(([k, ic, l]) =>
-        `<button class="chip ${ui.kindFilter === k ? 'on' : ''}" data-kind="${k}">${ic ? icon(ic) : ''}${l}</button>`).join('')}
-      <button class="chip ${ui.showArchived ? 'on' : ''}" data-act="archived">${icon('archive')}Archived</button>
-    </div>
     <div style="margin-top:0.6rem">
       ${big.length ? big.map(card).join('') : voted.length ? '' :
-        `<div class="empty">${icon('idea')}<p>No ideas yet. Talk or paste a link above.</p></div>`}
+        `<div class="empty">${icon('idea')}<p>${live.length ? 'Nothing here with this filter.' : 'No ideas yet. Talk or paste a link above.'}</p></div>`}
     </div>
     ${voted.length ? `<div class="section-title">${icon('check')} You voted on <span class="count">${voted.length}</span></div>
-      ${voted.map(i => {
+      <div class="votedlist">${voted.map(i => {
         const v = myVote(i);
         const open = ui.openVoted.has(i.id);
         return `<button class="voted" data-voted="${i.id}" aria-expanded="${open}">
           <span class="mine ${v.value < 0 ? 'no' : ''}" role="img" aria-label="${v.star ? 'Your must-do' : v.value < 0 ? 'You said no' : 'You said yes'}">${icon(v.star ? 'star' : v.value < 0 ? 'down' : 'up')}</span>
-          <span class="grow">${esc(i.title)}</span><span class="muted">${i.score} pts</span></button>${open ? card(i) : ''}`;
-      }).join('')}` : ''}`;
+          <span class="grow">${esc(i.title)}</span><span class="muted">${pts(i.score)}</span></button>${open ? card(i) : ''}`;
+      }).join('')}</div>` : ''}`;
+  $('#stayfilter')?.addEventListener('change', e => { ui.stayFilter = e.target.value; e.target.blur(); render(); });
   const ta = $('#magic');
-  ta.oninput = () => ls.set('draft', ta.value);
+  const grow = () => { if (isEasy()) return; ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, 200)}px`; };
+  ta.oninput = () => { ls.set('draft', ta.value); ta.closest('.compose').classList.toggle('used', !!ta.value || !S.ai); grow(); };
+  if (ta.value) grow();
 }
 
 function ideaCard(i, n, isScheduled) {
   const v = myVote(i);
   const easy = isEasy();
   const tags = [
+    isScheduled && `${icon('plan')}in the plan`,
     i.duration && `${icon('clock')}${esc(i.duration)}`,
     i.cost && `${icon('euro')}${esc(i.cost)}`,
     i.weather === 'snow' ? `${icon('snow')}needs snow` : i.weather === 'dry' ? `${icon('sun')}dry weather` : null,
@@ -541,44 +590,34 @@ function ideaCard(i, n, isScheduled) {
         ${hasPhoto(i) ? photoBlock(i) : `<div class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}" title="${k.label}">${icon(k.icon)}</div>`}
         <div class="grow">
           <h3>${esc(i.title)}</h3>
-          <div class="muted">${i.stay_id ? esc(stay(i.stay_id)?.name || '') : 'Any stay'} · by ${face(i.created_by)}${isScheduled ? ' · in the plan' : ''}</div>
+          <div class="muted">${esc(i.stay_id && stay(i.stay_id)?.name || 'Any stay')}</div>
+          ${easy ? '' : `<div class="voters" aria-label="Votes">${voters}</div>`}
         </div>
-        <div class="score" aria-label="${i.score} points">${i.score}<small>points</small></div>
+        <div class="score" aria-label="${pts(i.score)}">${i.score}<small>${Math.abs(i.score) === 1 ? 'point' : 'points'}</small></div>
       </div>
       ${hasPhoto(i) ? '' : photoBlock(i)}
       ${i.description ? `<p style="margin:0.5rem 0 0.25rem">${esc(i.description)}</p>` : ''}
       <div>${tags}${i.kind === 'food' || !hasDogs() ? '' : dogTag}</div>
-      ${i.details ? `<details class="idetails" ${easy ? 'open' : ''}><summary>${icon(i.kind === 'food' ? 'cook' : 'list')} ${i.kind === 'food' ? 'Recipe' : 'Details'}</summary>
+      ${i.details ? `<details class="idetails" ${keepOpen(`idea-${i.id}`, easy)}><summary>${icon(i.kind === 'food' ? 'cook' : 'list')} ${i.kind === 'food' ? 'Recipe' : 'Details'}${icon('down-small')}</summary>
         <div class="dtext">${esc(i.details).replace(/\n/g, '<br>')}</div>
         <button class="btn small light" data-say-details="${i.id}">${icon('speak')} Read ${i.kind === 'food' ? 'the recipe' : 'aloud'}</button></details>` : ''}
       ${needsBlock(i)}
-      <div class="row wrap" style="margin-top:0.35rem;font-size:0.9rem">
-        ${mapsLinkOf(i) ? `<a href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
-        ${parkingUrl(i) ? `<a href="${esc(parkingUrl(i))}" target="_blank" rel="noopener">${icon('nav')} ${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}</a>` : ''}
-        ${i.url && i.url !== i.route_url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Link</a>` : ''}
+      <div class="links">
+        ${mapsLinkOf(i) ? `<a class="lnk" href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
+        ${parkingUrl(i) ? `<a class="lnk" href="${esc(parkingUrl(i))}" target="_blank" rel="noopener" aria-label="${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}">${icon('nav')} Parking</a>` : ''}
+        ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Website</a>` : ''}
+        ${komootRoute(i.route_url) ? `<button class="lnk" data-route="${i.id}">${icon('hike')} Komoot route</button>` : isHike(i) ? `<button class="lnk quiet" data-route-add="${i.id}">${icon('add')} Route</button>` : ''}
+        ${S.bring.some(b => b.idea_id === i.id) ? '' : `<button class="lnk quiet" data-needs-edit="${i.id}" aria-label="Add something to bring for ${esc(i.title)}">${icon('add')} To bring</button>`}
       </div>
-      ${routeBlock(i)}
       <div class="votebar">
-        <button class="vote ${v.value > 0 ? 'on' : ''}" data-vote="${i.id}" data-v="1" aria-pressed="${v.value > 0}" aria-label="I like it">${icon('up')}${lbl('Yes')}</button>
-        <button class="vote no ${v.value < 0 ? 'on' : ''}" data-vote="${i.id}" data-v="-1" aria-pressed="${v.value < 0}" aria-label="Not for me">${icon('down')}${lbl('No')}</button>
+        <button class="vote main ${v.value > 0 ? 'on' : ''}" data-vote="${i.id}" data-v="1" aria-pressed="${v.value > 0}" aria-label="Yes, I like it">${icon('up')} Yes</button>
+        <button class="vote main no ${v.value < 0 ? 'on' : ''}" data-vote="${i.id}" data-v="-1" aria-pressed="${v.value < 0}" aria-label="No, not for me">${icon('down')} No</button>
         <button class="vote star ${v.star ? 'on' : ''}" data-star="${i.id}" aria-pressed="${!!v.star}" aria-label="My one must-do for this stay">${icon('star')}${lbl('Must do')}</button>
         ${easy ? `<button class="vote" data-say-idea="${i.id}" aria-label="Read aloud">${icon('speak')} Read</button>` : ''}
         <button class="vote" data-schedule-idea="${i.id}" aria-label="Put in the plan">${icon('plan')}${lbl('Plan')}</button>
         <button class="vote" data-idea-menu="${i.id}" aria-label="More options">${icon('more')}</button>
-        ${easy ? '' : `<span class="voters" aria-label="Votes">${voters}</span>`}
       </div>
     </article>`;
-}
-
-/** Komoot route of an idea: show it, or for a hike without one, find and add one. */
-function routeBlock(i) {
-  if (komootRoute(i.route_url)) return `<button class="btn light block" style="margin-top:0.5rem" data-route="${i.id}">${icon('hike')} Komoot route</button>`;
-  if (!isHike(i)) return '';
-  const home = i.lat != null ? i : stay(i.stay_id) || S.stays[0];
-  return `<div class="row wrap" style="margin-top:0.5rem">
-    ${home?.lat != null ? `<a class="btn small light grow" href="${komootFind(home.lat, home.lng, (!isCoords(i.place) && i.place) || home.name)}" target="_blank" rel="noopener">${icon('hike')} Find on Komoot</a>` : ''}
-    <button class="btn small ghost grow" data-route-add="${i.id}">${icon('add')} Add route link</button>
-  </div>`;
 }
 
 const routeLink = (i, cls = 'btn small light', label = 'Route') => {
@@ -600,8 +639,10 @@ function routeSheet(i) {
 }
 
 function routeForm(i) {
+  const home = i.lat != null ? i : stay(i.stay_id) || S.stays[0];
   sheet(`
     <h2>Komoot route</h2>
+    ${home?.lat != null ? `<a class="btn light block" href="${komootFind(home.lat, home.lng, (!isCoords(i.place) && i.place) || home.name)}" target="_blank" rel="noopener">${icon('hike')} Find a route on Komoot</a>` : ''}
     <p class="muted">In Komoot: open the tour, tap Share, copy the link and paste it here.</p>
     <label for="r-url">Link</label><input id="r-url" value="${esc(i.route_url)}" placeholder="https://www.komoot.com/tour/…">
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="r-save">Save</button></div>
@@ -637,14 +678,13 @@ function needsBlock(i) {
   const shared = needs.filter(b => !b.each);
   const covered = shared.filter(b => b.assignee_id != null).length;
   const open = shared.filter(b => b.assignee_id == null).length;
-  // most things need nothing: no box then, just a quiet way to add something
-  if (!needs.length) return `<button class="need add quiet" data-needs-edit="${i.id}" aria-label="Add something to bring for ${esc(i.title)}">${icon('add')} Something to bring</button>`;
+  if (!needs.length) return ''; // most things need nothing; "+ To bring" sits with the links
   if (i.kind === 'food' && needs.length > 4) {
     const buyers = [...new Set(needs.map(b => b.assignee_id).filter(Boolean))];
     return `<div class="needs">
       <div class="needs-head">${icon('cart')} ${needs.length} ingredients <span class="count">${open ? `${open} not covered yet` : `all covered by ${buyers.map(face).join('')}`}</span></div>
       <div class="row wrap" style="margin-top:0.45rem">
-        ${open ? `<button class="btn small ember" data-buy-all="${i.id}">${icon('hand')} I'll buy all ${open === needs.length ? '' : `${open} open `}</button>` : ''}
+        ${open ? `<button class="btn small ember" data-buy-all="${i.id}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} buy all ${open === needs.length ? '' : `${open} open `}</button>` : ''}
         <button class="btn small light" data-needs-edit="${i.id}">${icon('list')} Show list</button>
       </div>
     </div>`;
@@ -663,7 +703,7 @@ function needsBlock(i) {
         return `<button class="need ${who ? 'taken' : ''} ${mineB ? 'mine' : ''}" data-need="${b.id}" aria-label="${esc(b.item)}: ${who ? `${esc(who.name)} brings it${mineB ? ', tap to give back' : ''}` : 'nobody yet, tap to bring it'}">
           <span class="who">${who ? who.emoji : icon('hand')}</span>${esc(b.item)}${b.qty ? ` <small>${esc(b.qty)}</small>` : ''}</button>`;
       }).join('')}
-      <button class="need add" data-needs-edit="${i.id}" aria-label="Add or change what ${esc(i.title)} needs">${icon('add')} Add</button>
+      <button class="need add" data-needs-edit="${i.id}" aria-label="Add or change what ${esc(i.title)} needs">${icon('edit')} Edit</button>
     </div>
   </div>`;
 }
@@ -675,22 +715,21 @@ function needsSheet(ideaId) {
   sheet(`
     <h2>${esc(i.title)}: ${i.kind === 'food' ? 'ingredients' : 'what we need'}</h2>
     <div class="card" style="padding:0.25rem 0.9rem">
-      ${needs.length ? needs.map(b => `<div class="bring-row">
-        <div class="grow"><div class="need-row"><input class="grow" data-edit="${b.id}" data-f="item" value="${esc(b.item)}" aria-label="Item"><input class="qty" data-edit="${b.id}" data-f="qty" value="${esc(b.qty)}" placeholder="how much" aria-label="How much ${esc(b.item)}"></div>
-          <div class="row" style="gap:0.5rem">${eachSwitch(`data-s-each="${b.id}"`, b.each)}<span class="muted">${b.each ? 'on everyone’s list' : b.assignee_id ? `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name)} brings it` : 'Nobody yet'}</span></div></div>
-        ${b.each ? '' : b.assignee_id == null ? `<button class="btn small ember" data-s-claim="${b.id}">${icon('hand')} I'll bring it</button>` : inGroup(b.assignee_id) ? `<button class="btn small ghost" data-s-unclaim="${b.id}">Give back</button>` : ''}
-        <button class="btn small ghost" data-s-del="${b.id}" aria-label="Remove ${esc(b.item)}">${icon('trash')}</button>
+      ${needs.length ? needs.map(b => `<div class="need-edit">
+        <div class="need-row"><input class="grow" data-edit="${b.id}" data-f="item" value="${esc(b.item)}" aria-label="Item"><input class="qty" data-edit="${b.id}" data-f="qty" value="${esc(b.qty)}" placeholder="Amount" aria-label="How much ${esc(b.item)}"><button class="icon-only" data-s-del="${b.id}" aria-label="Remove ${esc(b.item)}">${icon('trash')}</button></div>
+        <div class="row">${eachSwitch(`data-s-each="${b.id}"`, b.each)}
+          <span class="muted grow">${b.each ? 'on everyone’s list' : b.assignee_id ? `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name)}` : ''}</span>
+          ${b.each ? '' : b.assignee_id == null ? `<button class="btn small light" data-s-claim="${b.id}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring it</button>` : inGroup(b.assignee_id) ? `<button class="btn small ghost" data-s-unclaim="${b.id}">Give back</button>` : ''}</div>
       </div>`).join('') : '<p class="muted">Nothing listed yet.</p>'}
     </div>
-    ${needs.some(b => !b.each && b.assignee_id == null) ? `<button class="btn ember block" id="n-all" style="margin-bottom:0.4rem">${icon('hand')} I'll bring / buy all open items</button>` : ''}
+    ${needs.filter(b => !b.each && b.assignee_id == null).length > 1 ? `<button class="btn light block" id="n-all" style="margin-bottom:0.4rem">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring everything still open</button>` : ''}
     <label for="n-text">Add items (separate with commas)</label>
     <div class="row"><input id="n-text" placeholder="e.g. sledges, warm gloves, thermos"><button class="mic" id="n-mic" style="background:var(--snow)" aria-label="Start talking">${icon('mic')}</button></div>
-    <label class="row" style="gap:0.5rem;font-weight:600;color:var(--ink)"><input type="checkbox" id="n-mine" style="width:1.4rem;min-height:1.4rem"> I'll bring these myself</label>
+    <label class="check-row"><input type="checkbox" id="n-mine"> ${paired() ? 'We' : 'I'} bring these</label>
     <div class="actions">
       ${S.ai ? `<button class="btn light" id="n-ai">${icon('sparkle')} Suggest</button>` : ''}
       <button class="btn ember" id="n-add">${icon('add')} Add</button>
     </div>
-    <button class="btn ghost block" data-close style="margin-top:0.5rem">Done</button>
   `, el => {
     const reopen = async () => { await refresh(); needsSheet(ideaId); };
     el.querySelectorAll('[data-s-claim]').forEach(b => b.onclick = async () => { await api('POST', `/api/bring/${b.dataset.sClaim}/claim`).catch(e => toast(e.message, true)); reopen(); });
@@ -708,6 +747,7 @@ function needsSheet(ideaId) {
     el.querySelectorAll('[data-s-del]').forEach(b => b.onclick = async () => { await api('DELETE', `/api/bring/${b.dataset.sDel}`).catch(e => toast(e.message, true)); reopen(); });
     $('#n-all', el)?.addEventListener('click', async () => { for (const b of needs.filter(x => !x.each && x.assignee_id == null)) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); reopen(); });
     const ta = $('#n-text', el);
+    ta.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#n-add', el).click(); } };
     $('#n-mic', el).onclick = e => dictate(ta, e.currentTarget);
     $('#n-add', el).onclick = async () => {
       const items = ta.value.split(/,|;|\n|\band\b|\bund\b|\bet\b/i).map(x => x.trim()).filter(Boolean)
@@ -733,34 +773,35 @@ function dayNav(d) {
   const count = x => S.schedule.filter(s => s.date === x).length;
   const flags = [st?.start_date === d && 'arrival', st?.end_date === d && 'departure'].filter(Boolean);
   const nextStay = S.stays.find(s => s.start_date === d && s !== st);
+  const easy = isEasy();
   return `
     <div class="daynav">
       <div class="head">
         <button class="arrow" data-day="${days[idx - 1] || ''}" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous day">${icon('left')}</button>
-        <div class="title" aria-live="polite">
-          <b>${d === today ? 'Today · ' : ''}${fmtDay(d, isEasy())}</b>
-          <span>${wx(d) ? `${wxBadge(wx(d))} · ` : ''}Day ${idx + 1} of ${days.length} · ${esc(st?.name || '–')}${nextStay ? ` → ${esc(nextStay.name)}` : ''}${flags.length ? ` · ${flags.join(', ')}` : ''}</span>
-        </div>
+        <div class="title" aria-live="polite"><b>${d === today ? 'Today' : easy ? new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : fmtDay(d)}</b>${d === today ? `<span>${fmtDay(d)}</span>` : easy ? `<span>${new Date(d + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}</span>` : ''}</div>
         <button class="arrow" data-day="${days[idx + 1] || ''}" ${idx >= days.length - 1 ? 'disabled' : ''} aria-label="Next day">${icon('right')}</button>
       </div>
+      <div class="where">${wxBadge(wx(d))}${st ? `<span class="staydot" style="--c:${stayColor(st)}">${esc(st.name)}${nextStay ? ` → ${esc(nextStay.name)}` : ''}</span>` : ''}${flags.length ? `<span>${flags.join(', ')}</span>` : ''}</div>
       <div class="strip" role="group" aria-label="Pick a day">
         ${days.map(x => {
           const s = stayForDay(x);
           const c = count(x);
-          return `<button data-day="${x}" class="${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-label="${fmtDay(x)}, ${wx(x) ? WX[wx(x)][1] + ', ' : ''}${c} planned">
+          return `<button data-day="${x}" class="${x === d ? 'on' : ''} ${x === today ? 'today' : ''}" style="--c:${s ? stayColor(s) : 'var(--line)'}" aria-pressed="${x === d}" aria-label="${fmtDay(x)}, ${wx(x) ? WX[wx(x)][1] + ', ' : ''}${c} planned">
             <small>${new Date(x + 'T12:00').toLocaleDateString(undefined, { weekday: 'narrow' })}</small>
             <span class="n">${Number(x.slice(8))}</span>
-            <span class="wxs">${wx(x) ? icon(WX[wx(x)][0]) : ''}</span>
             <span class="dots">${'<i></i>'.repeat(Math.min(c, 4))}</span></button>`;
         }).join('')}
       </div>
-      <div class="legend">${S.stays.filter(s => s.start_date).map(s => `<span><i style="--c:${stayColor(s)}"></i>${esc(s.name)}</span>`).join('')}</div>
     </div>`;
 }
-
+/** A long trip scrolls sideways: keep the chosen day in sight. */
+function showDay() {
+  const strip = $('.strip'), on = $('.strip .on');
+  if (strip && on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - (strip.clientWidth - on.clientWidth) / 2;
+}
 function swipeDays(el) {
   let x0 = null, y0 = null;
-  el.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchstart', e => { x0 = e.target.closest('.strip, .chips') ? null : e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   el.addEventListener('touchend', e => {
     if (x0 == null) return;
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
@@ -783,8 +824,8 @@ function renderPlan(view) {
   const items = S.schedule.filter(s => s.date === d);
   const free = SLOTS.filter(sl => !items.some(x => x.slot === sl.id));
   view.innerHTML = `
-    ${tipCard()}
     ${dayNav(d)}
+    ${tipCard()}
     <div class="card" id="daycard">
       ${SLOTS.map(sl => {
         const its = items.filter(x => x.slot === sl.id);
@@ -793,8 +834,8 @@ function renderPlan(view) {
           <div>
             ${its.map(planItem).join('')}
             ${its.length
-              ? (sl.meal ? '' : `<button class="add-slot" data-fill="${sl.id}">${icon('add')} add more</button>`)
-              : `<button class="free" data-fill="${sl.id}" aria-label="${sl.label} is empty, fill it">Empty <span>${icon('add')} Fill</span></button>`}
+              ? (sl.meal ? '' : `<button class="add-slot" data-fill="${sl.id}">${icon('add')} Add more</button>`)
+              : `<button class="free" data-fill="${sl.id}" aria-label="${sl.label} is empty, add something">${icon('add')} Add</button>`}
           </div>
         </div>`;
       }).join('')}
@@ -818,7 +859,7 @@ function fillSheet(date, slot) {
   const sl = SLOTS.find(x => x.id === slot);
   const row = i => `<button class="pick" data-pick-idea="${i.id}">
       <span class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}">${icon(KIND[i.kind]?.icon || 'hike')}</span>
-      <span class="grow"><b>${esc(i.title)}</b><small>${KIND[i.kind]?.label || ''} · ${i.score} pts${i.duration ? ` · ${esc(i.duration)}` : ''}${hasDogs() && i.dogs === 'no' ? ' · no dogs' : ''}</small></span>${icon('add')}</button>`;
+      <span class="grow"><b>${esc(i.title)}</b><small>${KIND[i.kind]?.label || ''} · ${pts(i.score)}${i.duration ? ` · ${esc(i.duration)}` : ''}${hasDogs() && i.dogs === 'no' ? ' · no dogs' : ''}</small></span>${icon('add')}</button>`;
   const quick = meal
     ? [
         ['meal', 'cook', slot === 'breakfast' ? 'Breakfast at the house' : 'Cook at home', slot === 'breakfast' ? 'Breakfast at the house' : 'Cook at home'],
@@ -898,7 +939,7 @@ function planTipsLocal() {
       if (S.schedule.some(x => x.date === d && x.slot === sl.id)) continue;
       const w = wx(d, sl.id), wet = ['rain', 'snow'].includes(w);
       const best = S.ideas.find(i => !i.archived && !planned.has(i.id) && (!i.stay_id || i.stay_id === st?.id) && (sl.meal ? i.kind !== 'activity' : i.kind === 'activity') && !(wet && i.weather === 'dry'));
-      tips.push({ id: `free-${d}-${sl.id}-${best?.id || 0}`, text: `${fmtDay(d)}: ${sl.meal ? `no plan for ${sl.label.toLowerCase()} yet` : `${sl.label.toLowerCase()} is still empty${w ? ` (${WX[w][1].toLowerCase()})` : ''}`}.${best ? ` Top idea: ${best.title} (${best.score} pts).` : ''}`, fill: { date: d, slot: sl.id, idea: best?.id } });
+      tips.push({ id: `free-${d}-${sl.id}-${best?.id || 0}`, text: `${fmtDay(d)}: ${sl.meal ? `no plan for ${sl.label.toLowerCase()} yet` : `${sl.label.toLowerCase()} is still empty${w ? ` (${WX[w][1].toLowerCase()})` : ''}`}.${best ? ` Top idea: ${best.title} (${pts(best.score)}).` : ''}`, fill: { date: d, slot: sl.id, idea: best?.id } });
       return [...tips, ...(S.ai_tips || [])];
     }
   }
@@ -920,7 +961,7 @@ function tipCard() {
         ${t.fill ? `<button class="btn small" data-act="tip-do">${t.fill.idea ? `${icon('add')} Add it` : `${icon('add')} Fill`}</button>` : ''}
         ${t.go ? `<button class="btn small light" data-day="${t.go}">Show day</button>` : ''}
         ${t.bring ? `<button class="btn small light" data-tab="bring">Bring list</button>` : ''}
-        ${tips.length > 1 ? `<button class="btn small ghost" data-act="tip-next">Next tip (${n + 1}/${tips.length})</button>` : ''}
+        ${tips.length > 1 ? `<button class="btn small ghost" data-act="tip-next" aria-label="Next tip">${n + 1} of ${tips.length} ${icon('right')}</button>` : ''}
       </div>
     </div>
     <button class="tip-x" data-act="tip-off" aria-label="Hide this tip">${icon('x')}</button>
@@ -931,16 +972,13 @@ function planItem(x) {
   const idea = x.idea_id && S.ideas.find(i => i.id === x.idea_id);
   const kindIc = ITEM_KINDS[x.kind]?.[0] || 'hike';
   const where = idea && goUrl(idea);
-  return `<div class="item ${x.kind}">
-    <div class="row">
-      <div class="grow t">${icon(kindIc)}<span>${esc(x.title)}</span></div>
-      <button class="btn small ghost" data-item-menu="${x.id}" aria-label="Edit ${esc(x.title)}">${icon('edit')}</button>
-    </div>
+  return `<div class="item ${x.kind}" data-item-menu="${x.id}" role="button" tabindex="0" aria-label="${esc(x.title)}, edit">
+    <div class="t">${icon(kindIc)}<span class="grow">${esc(x.title)}</span></div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
-    ${where || idea?.route_url ? `<div class="row" style="margin-top:0.4rem">
+    ${where || idea?.route_url ? `<div class="row wrap" style="margin-top:0.4rem">
       ${routeLink(idea, 'btn small light', 'Komoot')}
-      ${where ? `<a class="right btn small ghost" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.parking ? `the parking for ${idea.title}` : placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
+      ${where ? `<a class="btn small light" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.parking ? `the parking for ${idea.title}` : placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -948,23 +986,28 @@ function planItem(x) {
 // ----- Bring tab -----
 function bringRow(b, mode) {
   const forIdea = b.idea_id && S.ideas.find(i => i.id === b.idea_id);
-  const src = forIdea ? `<div class="muted">${icon(KIND[forIdea.kind]?.icon || 'hike')} for ${esc(forIdea.title)}</div>` : b.note ? `<div class="muted">${esc(b.note)}</div>` : '';
-  const meta = `<div class="muted">${CATS[b.category] || ''}${b.qty ? ` · ${esc(b.qty)}` : ''}</div>`;
+  // one quiet line: how much, what for, who
+  const info = [
+    b.qty && esc(b.qty),
+    forIdea ? `for ${esc(forIdea.title)}` : b.note && esc(b.note),
+    mode === 'mine' && b.assignee_id !== S.me && `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name || '')}`,
+  ].filter(Boolean).join(' · ');
+  const text = `<div class="grow" data-bedit="${b.id}" role="button" tabindex="0" aria-label="${esc(b.item)}, edit"><div class="t">${esc(b.item)}</div>${info ? `<div class="muted">${info}</div>` : ''}</div>`;
   if (mode === 'mine') return `
     <div class="bring-row ${b.done ? 'done' : ''}">
       <button class="check ${b.done ? 'on' : ''}" data-bdone="${b.id}" aria-pressed="${!!b.done}" aria-label="${esc(b.item)}: ${b.done ? 'got it' : 'not yet'}">${b.done ? icon('check') : ''}</button>
-      <div class="grow" data-bedit="${b.id}"><div class="t">${esc(b.item)}</div>${meta}${src}${b.assignee_id !== S.me ? `<div class="muted">${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name)} said so</div>` : ''}</div>
+      ${text}
     </div>`;
   if (mode === 'open') return `
     <div class="bring-row">
-      <div class="grow" data-bedit="${b.id}"><div class="t">${esc(b.item)}</div>${meta}${src}</div>
-      <button class="btn small ember" data-claim="${b.id}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring it</button>
+      ${text}
+      <button class="btn small light" data-claim="${b.id}" aria-label="${paired() ? 'We' : 'I'} bring ${esc(b.item)}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring it</button>
     </div>`;
   return `
     <div class="bring-row ${b.done ? 'done' : ''}">
-      <span class="check ro ${b.done ? 'on' : ''}" aria-label="${b.done ? 'done' : 'not yet'}">${b.done ? icon('check') : ''}</span>
-      <div class="grow" data-bedit="${b.id}"><div class="t">${esc(b.item)}</div>${meta}</div>
-      <button class="avatar-btn" data-bwho="${b.id}" aria-label="Brought by ${esc(member(b.assignee_id)?.name || 'nobody')}, change">${face(b.assignee_id)}</button>
+      <span class="check ro ${b.done ? 'on' : ''}" role="img" aria-label="${b.done ? 'done' : 'not yet'}">${b.done ? icon('check') : ''}</span>
+      ${text}
+      <button class="avatar-btn" data-bwho="${b.id}" aria-label="Brought by ${esc(member(b.assignee_id)?.name || 'nobody')}, change">${b.assignee_id ? face(b.assignee_id) : icon('hand')}</button>
     </div>`;
 }
 
@@ -988,7 +1031,7 @@ function renderBring(view) {
     const later = r.ideaIds.length && !r.ideaIds.some(id => planned.has(id));
     return `<div class="bring-row ${on ? 'done' : ''}">
       <button class="check ${on ? 'on' : ''}" data-pack="${esc(r.item)}" aria-pressed="${on}" aria-label="${esc(r.item)}: ${on ? 'you have it' : 'not yet'}">${on ? icon('check') : ''}</button>
-      <div class="grow" data-bedit="${r.ids[0]}"><div class="t">${esc(r.item)}</div>${names.length ? `<div class="muted">for ${esc(names.join(', '))}${later ? ' (if we do it)' : ''}</div>` : ''}</div>
+      <div class="grow" data-bedit="${r.ids[0]}" data-all="${r.ids.join()}" role="button" tabindex="0"><div class="t">${esc(r.item)}</div>${names.length ? `<div class="muted">for ${esc(names.join(', '))}${later ? ' (if we do it)' : ''}</div>` : ''}</div>
       ${group.slice(1).map(id => `<button class="mate ${r.packedBy.includes(id) ? 'on' : ''}" data-pack="${esc(r.item)}" data-member="${id}" aria-pressed="${r.packedBy.includes(id)}" aria-label="${esc(r.item)} for ${esc(member(id)?.name)}">${r.packedBy.includes(id) ? icon('check') : ''}<span>${esc(member(id)?.name)}</span></button>`).join('')}
     </div>`;
   };
@@ -1000,26 +1043,23 @@ function renderBring(view) {
     .sort((a, b) => (S.ideas.find(i => i.id === b)?.score || 0) - (S.ideas.find(i => i.id === a)?.score || 0));
   const groupCard = k => {
     const i = k && S.ideas.find(x => x.id === k);
-    return `<div class="group-head">${i ? `${icon(KIND[i.kind]?.icon || 'hike')} ${esc(i.title)} <span class="count">${i.score} pts</span>` : `${icon('bring')} General`}</div>
-      <div class="card" style="padding:0.25rem 0.9rem">${groups.get(k).map(b => bringRow({ ...b, idea_id: null, note: null }, 'open')).join('')}</div>`;
+    return `<div class="group-head">${i ? `${icon(KIND[i.kind]?.icon || 'hike')} ${esc(i.title)} <span class="count">${pts(i.score)}</span>` : `${icon('bring')} General`}</div>
+      <div class="card" style="padding:0.25rem 0.9rem">${groups.get(k).map(b => bringRow({ ...b, idea_id: null, note: k ? null : b.note }, 'open')).join('')}</div>`;
   };
   const openCount = n => `${n} item${n === 1 ? '' : 's'}`;
   view.innerHTML = `
-    <div class="row" style="margin-bottom:0.5rem">
-      <button class="btn light grow" data-act="bring-add">${icon('add')} Add something general</button>
-      ${S.ai && S.schedule.length ? `<button class="btn light" data-act="bring-from-plan" aria-label="Check the plan for missing things">${icon('sparkle')}${isEasy() ? ' Check plan' : ''}</button>` : ''}
+    <div class="row">
+      <button class="btn light grow" data-act="bring-add">${icon('add')} Add item</button>
+      ${S.ai && S.schedule.length ? `<button class="btn light" data-act="bring-from-plan" aria-label="Check the plan for missing things">${icon('sparkle')} Check plan</button>` : ''}
     </div>
-    <p class="muted" style="margin:0 0.2rem 0.4rem">What an activity needs is added on its idea card. Everything shows up here.</p>
-
     ${paired() ? `<p class="muted packwith">${icon('users')} You pack with ${esc(group.slice(1).map(id => `${member(id)?.emoji} ${member(id)?.name}`).join(', '))}</p>` : ''}
 
-    ${own.length ? `<div class="section-title">${icon('users')} My own things <span class="count">${ownDone} of ${own.length} done</span></div>
+    ${own.length ? `<div class="section-title">${icon('users')} My own things <span class="count">${ownDone} of ${own.length}</span></div>
       <div class="card" style="padding:0.25rem 0.9rem">${own.map(ownRow).join('')}</div>` : ''}
 
-    <div class="section-title">${icon('list')} ${paired() ? 'We bring' : 'I bring'} <span class="count">${mineDone} of ${mine.length} done</span></div>
+    <div class="section-title">${icon('list')} ${paired() ? 'We bring' : 'I bring'} <span class="count">${mineDone} of ${mine.length}</span></div>
     <div class="card" style="padding:0.25rem 0.9rem">
-      ${mine.length ? mine.map(b => bringRow(b, 'mine')).join('') : `<p class="muted">Nothing yet. Take something from “Still needed”.</p>`}
-      ${mine.length ? `<div class="progress" style="margin-bottom:0.6rem"><div style="width:${(100 * mineDone) / mine.length}%"></div></div>` : ''}
+      ${mine.length ? `<div class="progress"><div style="width:${(100 * mineDone) / mine.length}%"></div></div>${mine.map(b => bringRow(b, 'mine')).join('')}` : `<p class="muted">Nothing yet. Take something from “Still needed” below, or add what an activity needs on its idea card.</p>`}
     </div>
 
     ${sure.length ? `<div class="section-title">${icon('hand')} Still needed <span class="count">${openCount(sure.reduce((n, k) => n + groups.get(k).length, 0))}</span></div>
@@ -1028,8 +1068,8 @@ function renderBring(view) {
       <button class="btn ghost block" data-act="maybe" aria-expanded="${!!ui.maybeOpen}">${ui.maybeOpen ? 'Hide' : 'Show'} ${openCount(maybe.reduce((n, k) => n + groups.get(k).length, 0))} for ${maybe.length} idea${maybe.length > 1 ? 's' : ''}</button>
       ${ui.maybeOpen ? maybe.map(groupCard).join('') : ''}` : ''}
 
-    <div class="section-title">${icon('users')} Everyone <span class="count">${allDone} of ${shared.length} shared things packed</span></div>
-    ${rest.length ? `<button class="btn ghost block" data-act="others" aria-expanded="${ui.othersOpen}">${ui.othersOpen ? 'Hide' : 'Show'} what the others bring</button>` : ''}
+    <div class="section-title">${icon('users')} Everyone <span class="count">${allDone} of ${shared.length} packed</span></div>
+    ${rest.length ? `<button class="btn ghost block" data-act="others" ${byGroup.length ? '' : 'hidden'} aria-expanded="${ui.othersOpen}">${ui.othersOpen ? 'Hide' : 'Show'} what the others bring</button>` : ''}
     ${ui.othersOpen ? byGroup.map(ids => {
       const l = shared.filter(b => ids.includes(b.assignee_id));
       return `<div class="group-head">${esc(ids.map(id => `${member(id)?.emoji} ${member(id)?.name}`).join(' & '))}</div>
@@ -1045,7 +1085,7 @@ function nowSlot() {
   const h = new Date().getHours();
   return h < 10 ? 0 : h < 12 ? 1 : h < 14 ? 2 : h < 18 ? 3 : h < 20 ? 4 : 5;
 }
-const mealItems = x => S.bring.filter(b => b.note && b.note.toLowerCase().includes(x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '').toLowerCase().slice(0, 12)));
+const mealItems = x => S.bring.filter(b => (x.idea_id && b.idea_id === x.idea_id) || (b.note && b.note.toLowerCase().includes(x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '').toLowerCase().slice(0, 12))));
 
 function renderToday(view) {
   const days = tripDays();
@@ -1062,6 +1102,7 @@ function renderToday(view) {
   // "Now" = what belongs to the current part of the day; otherwise the next thing coming up
   const current = isToday ? items.find(x => slotIdx(x.slot) === now) : null;
   const next = current || items.find(x => slotIdx(x.slot) >= now) || null;
+  const free = SLOTS.filter(sl => !items.some(x => x.slot === sl.id) && (!isToday || slotIdx(sl.id) >= now));
   const home = stayForDay(d);
   const tomorrow = S.schedule.filter(s => s.date === addDays(d, 1)).sort((a, b) => slotIdx(a.slot) - slotIdx(b.slot));
   const meals = items.filter(x => x.kind === 'meal' && x.cook_id);
@@ -1073,7 +1114,7 @@ function renderToday(view) {
   };
   const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
   view.innerHTML = `
-    ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">The trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}. This is a preview of how trip mode will look.</div>` : ''}
+    ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">The trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}</div>` : ''}
     ${dayNav(d)}
     ${next ? `<div class="card nextup">
       <div class="muted"><b class="nowtag ${current ? 'live' : ''}">${current ? 'Now' : isToday ? 'Next' : 'First up'}</b> · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
@@ -1083,10 +1124,10 @@ function renderToday(view) {
       ${next.kind === 'meal' && next.cook_id ? `<p>${icon('cook')} ${face(next.cook_id)} ${esc(member(next.cook_id)?.name)} cooks</p>` : ''}
       ${goBtn(next)}
       ${routeLink(idea(next), 'btn light navbtn', 'Walking route in Komoot')}
-      <div class="row wrap" style="margin-top:0.5rem"><button class="btn light grow" data-act="say-next">${icon('speak')} Read this</button><button class="btn light grow" data-act="say-day">${icon('plan')} Read the day</button></div>
+      <div class="row readrow"><button class="btn small ghost grow" data-act="say-next">${icon('speak')} Read this</button><button class="btn small ghost grow" data-act="say-day">${icon('plan')} Read day</button></div>
     </div>` : `<div class="card nextup"><h2>${icon('rest')} ${items.length ? 'All done for today' : 'Nothing planned. Enjoy!'}</h2>
       <div class="row wrap"><button class="btn light" data-act="say-day">${icon('speak')} Read the day</button></div></div>`}
-    ${home?.lat != null ? `<a class="btn ghost block" style="margin-bottom:0.75rem" href="${navUrl(home.lat, home.lng, home.address)}" target="_blank" rel="noopener">${icon('home')} Navigate back to ${esc(home.name)}</a>` : ''}
+    ${home?.lat != null ? `<a class="btn ghost block" style="margin-bottom:0.75rem" href="${navUrl(home.lat, home.lng, home.address)}" target="_blank" rel="noopener">${icon('home')} Back to ${esc(home.name)}</a>` : ''}
 
     ${items.length ? `<div class="section-title">${icon('plan')} The day</div>
     <div class="card" style="padding:0.25rem 0.9rem">
@@ -1102,11 +1143,12 @@ function renderToday(view) {
 
     ${meals.map(x => {
       const its = mealItems(x);
+      if (!its.length) return '';
       return `<div class="section-title">${icon('cook')} ${esc(x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, ''))} <span class="count">${face(x.cook_id)} cooks</span></div>
-      <div class="card" style="padding:0.25rem 0.9rem">${its.length ? its.map(b => bringRow(b, 'other')).join('') : '<p class="muted">No shopping list linked to this meal.</p>'}</div>`;
+      <div class="card" style="padding:0.25rem 0.9rem">${its.map(b => bringRow({ ...b, idea_id: null, note: null }, 'other')).join('')}</div>`;
     }).join('')}
 
-    ${SLOTS.some(sl => !items.some(x => x.slot === sl.id)) ? `<div class="muted" style="margin:0.8rem 0.2rem">Nothing planned for: ${SLOTS.filter(sl => !items.some(x => x.slot === sl.id) && (!isToday || slotIdx(sl.id) >= now)).map(sl => `<button class="add-slot" data-fill="${sl.id}">${sl.label.toLowerCase()}</button>`).join(', ') || 'nothing left today'}</div>` : ''}
+    ${free.length ? `<div class="freeline"><span class="muted">Still free:</span>${free.map(sl => `<button class="chip" data-fill="${sl.id}">${icon('add')}${sl.label}</button>`).join('')}</div>` : ''}
 
     ${tomorrow.length ? `<div class="section-title">${icon('right')} Tomorrow</div>
     <div class="card muted">${tomorrow.map(x => `${SLOTS[slotIdx(x.slot)].label}: <b>${esc(x.title)}</b>`).join('<br>')}</div>` : ''}`;
@@ -1116,13 +1158,13 @@ function renderToday(view) {
 // ----- Map tab -----
 /** A stay with its links (booking page, house rules, ...). Anyone can add one. */
 const stayLinks = s => `<div class="card staycard" style="border-left:6px solid ${stayColor(s)}">
-  <b>${icon('home')} ${esc(s.name)}</b>
-  ${s.address ? `<div class="muted">${esc(s.address)}</div>` : ''}
+  <div class="row"><div class="grow"><b>${esc(s.name)}</b>${s.address ? `<div class="muted">${esc(s.address)}</div>` : ''}</div>
+    ${s.lat != null ? `<a class="btn small light" href="${esc(navUrl(s.lat, s.lng, s.address))}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(s.name)}">${icon('nav')} Go</a>` : ''}</div>
   ${(s.links || []).map(l => `<div class="bring-row">
     <a class="grow" href="${esc(l.url)}" target="_blank" rel="noopener"><span class="t">${icon('link')} ${esc(l.title || l.url)}</span>${l.note ? `<span class="muted">${esc(l.note)}</span>` : ''}</a>
-    <button class="btn small ghost" data-unlink="${l.id}" aria-label="Remove the link ${esc(l.title || l.url)}">${icon('trash')}</button>
+    <button class="icon-only" data-unlink="${l.id}" aria-label="Remove the link ${esc(l.title || l.url)}">${icon('trash')}</button>
   </div>`).join('')}
-  <button class="btn small light block" data-addlink="${s.id}" style="margin-top:0.4rem">${icon('add')} Add link</button>
+  <button class="lnk quiet" data-addlink="${s.id}">${icon('add')} Add link</button>
 </div>`;
 
 function stayLinkForm(s) {
@@ -1150,18 +1192,17 @@ function renderMap(view) {
   const items = d ? S.schedule.filter(s => s.date === d && s.idea_id) : [];
   view.innerHTML = `
     ${days.length ? dayNav(d) : ''}
-    <div class="row" style="margin-bottom:0.6rem">
-      <p class="muted grow" style="margin:0">Stays and every idea with a place. ${todayIdsNote(items)}</p>
-      <button class="btn light" data-act="fit">${icon('map')} Fit</button>
+    <div class="mapwrap">
+      <div id="map" role="application" aria-label="Map of stays and ideas"></div>
+      <button class="mapbtn" data-act="fit" aria-label="Show everything on the map">${icon('fit')}</button>
     </div>
-    <div id="map" role="application" aria-label="Map of stays, ideas and people"></div>
+    ${items.length ? '<p class="muted maphint"><i></i> planned this day</p>' : ''}
     <div class="section-title">${icon('home')} Stays</div>
     ${S.stays.map(stayLinks).join('') || '<p class="muted">No stays yet.</p>'}
 `;
   mountMap(items);
 }
 
-const todayIdsNote = items => items.length ? 'Orange pins are planned this day.' : '';
 function mountMap(items, el = 'map') {
   if (map) { map.remove(); map = null; }
   const demoBounds = [[47.55, 6.45], [48.75, 8.55]];
@@ -1169,35 +1210,123 @@ function mountMap(items, el = 'map') {
   L.tileLayer(DEMO ? 'tiles/{z}/{x}/{y}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: DEMO ? 13 : 18, maxNativeZoom: DEMO ? 11 : 18, minZoom: DEMO ? 7 : 0, bounds: DEMO ? demoBounds : undefined, attribution: '© OpenStreetMap' }).addTo(map);
   const pin = (html, cls, size = 34) => L.divIcon({ html: `<div class="pin ${cls}">${html}</div>`, className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
-  const pts = [];
+  const spots = [];
   for (const s of S.stays) if (s.lat != null) {
     L.marker([s.lat, s.lng], { icon: pin(icon('home'), 'home'), zIndexOffset: 500, title: s.name }).addTo(map)
       .bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.address || '')}<br>${s.start_date ? `${fmtDay(s.start_date)} → ${fmtDay(s.end_date)}` : ''}`);
-    pts.push([s.lat, s.lng]);
+    spots.push([s.lat, s.lng]);
   }
   const todayIds = new Set(items.map(x => x.idea_id));
   for (const i of S.ideas) if (i.lat != null && !i.archived) {
     const hot = todayIds.has(i.id);
     L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
-      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${esc(goUrl(i))}" target="_blank" rel="noopener">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
-    if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
+      .bindPopup(`<b>${esc(i.title)}</b><br>${pts(i.score)}${hot ? ' · planned this day' : ''}<br><a href="${esc(goUrl(i))}" target="_blank" rel="noopener">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
+    if (hot || !todayIds.size) spots.push([i.lat, i.lng]);
   }
-  const fit = () => pts.length && map.fitBounds(pts, { padding: [40, 40], maxZoom: 13 });
-  fit();
+  const fit = () => spots.length && map.fitBounds(spots, { padding: [40, 40], maxZoom: 13 });
+  // a redraw keeps the part of the map you were looking at
+  if (ui.mapView?.day === ui.day) map.setView(ui.mapView.at, ui.mapView.zoom, { animate: false }); else fit();
+  map.on('moveend', () => { if (map) ui.mapView = { day: ui.day, at: map.getCenter(), zoom: map.getZoom() }; });
   ui.fitMap = fit;
   setTimeout(() => map?.invalidateSize(), 50);
 }
 
 // ---------- sheets ----------
+let sheetDirty = false; // something typed that is not saved yet
+let closeSheet = null; // closes the open sheet
+let cancelAsk = null; // answers an open yes/no question with no
 function sheet(html, onMount) {
   const root = $('#sheet-root');
-  root.innerHTML = `<div class="backdrop"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
-  const close = () => { root.innerHTML = ''; if (rec) rec.stop(); render(); };
-  $('.backdrop', root).onclick = e => { if (e.target.classList.contains('backdrop')) close(); };
+  const before = $('.sheet', root);
+  const kept = before && { title: $('h2', before)?.textContent, top: before.scrollTop };
+  root.innerHTML = `<div class="backdrop ${before ? 'still' : ''}"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheethead"><div class="grab"></div><button class="sheet-x" aria-label="Close">${icon('x')}</button></div>${html}</div></div>`;
+  const el = $('.sheet', root);
+  sheetDirty = false;
+  const close = closeSheet = () => {
+    root.innerHTML = ''; closeSheet = null; sheetDirty = false;
+    if (rec) rec.stop();
+    window.speechSynthesis?.cancel();
+    pendingRender = false;
+    render();
+  };
+  el.addEventListener('input', () => { sheetDirty = true; });
+  $('.backdrop', root).onclick = e => { if (e.target.classList.contains('backdrop')) dismissSheet(); };
+  $('.sheet-x', el).onclick = dismissSheet;
   root.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
-  onMount?.($('.sheet', root), close);
-  $('.sheet h2', root)?.setAttribute('tabindex', '-1');
-  $('.sheet h2', root)?.focus({ preventScroll: true });
+  onMount?.(el, close);
+  // a second tap while it is still saving must not save twice
+  el.querySelectorAll('.actions .btn.ember, .actions .btn.danger').forEach(b => {
+    const run = b.onclick;
+    if (run) b.onclick = async e => {
+      if (b.dataset.busy) return;
+      b.dataset.busy = '1';
+      try { await run.call(b, e); } catch { /* already shown */ } finally { delete b.dataset.busy; }
+    };
+  });
+  dragToClose(el);
+  const h = $('h2', el);
+  if (h) {
+    el.setAttribute('aria-label', h.textContent);
+    h.setAttribute('tabindex', '-1');
+    h.focus({ preventScroll: true });
+    if (kept?.title === h.textContent) el.scrollTop = kept.top; // same sheet redrawn
+  }
+  armBack();
+}
+/** Close by X, back button, swipe or tap outside: ask first if something would be lost. */
+async function dismissSheet() {
+  if (sheetDirty && $('#sheet-root .actions .btn.ember') && !(await ask('Close without saving?', 'Discard', 'Keep editing'))) return;
+  closeSheet?.();
+}
+function dragToClose(el) {
+  let y0 = null, dy = 0;
+  el.addEventListener('touchstart', e => {
+    y0 = el.scrollTop <= 0 && !e.target.closest('input, textarea, select, iframe') ? e.touches[0].clientY : null; dy = 0;
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy <= 0) { if (el.style.transform) el.style.transform = ''; else y0 = null; return; }
+    if (e.cancelable) e.preventDefault();
+    el.style.transition = 'none'; el.style.transform = `translateY(${dy}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (y0 == null) return;
+    y0 = null; el.style.transition = ''; el.style.transform = '';
+    if (dy > 110) dismissSheet();
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', () => { dy = 0; end(); });
+}
+
+// ---------- the phone's back button: closes what is open, then goes to the first tab, then leaves ----------
+let backArmed = false;
+const homeTab = () => MODE_TABS[mode()][0][0];
+const canGoBack = () => $('#sheet-root').children.length > 0 || !!(store.token && S && !ui.setupView && ui.tab !== homeTab());
+function armBack() {
+  if (backArmed || !canGoBack()) return;
+  try { history.pushState({ trippy: 1 }, ''); backArmed = true; } catch { /* not allowed in some previews */ }
+}
+document.addEventListener('click', () => setTimeout(armBack));
+window.addEventListener('popstate', () => {
+  if (rejoinToken(location.hash)) return;
+  backArmed = false;
+  if (cancelAsk) cancelAsk();
+  else if (closeSheet) dismissSheet();
+  else if (canGoBack()) goTab(homeTab());
+  else return history.back();
+  setTimeout(armBack);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if (cancelAsk) cancelAsk(); else if (closeSheet) dismissSheet(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('div[role=button]')) { e.preventDefault(); e.target.click(); }
+});
+function goTab(tab) {
+  if (ui.tab !== tab) ui.mapView = null;
+  ui.tab = tab; ls.set('tab', tab);
+  render();
+  requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, 0)));
 }
 
 const opts = (pairs, sel) => pairs.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(sel ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
@@ -1240,27 +1369,33 @@ async function saveNeeds(ideaId, before, rows) {
   const items = rows.filter(n => !n.id && n.item.trim()).map(n => ({ ...n, idea_id: ideaId, assignee_id: null }));
   if (items.length) await api('POST', '/api/bring', { items });
 }
+const fold = (key, ic, label, body, open = false) => `<details class="fold" ${keepOpen(key, open)}><summary>${icon(ic)}<span class="grow">${label}</span>${icon('down-small')}</summary><div class="foldbody">${body}</div></details>`;
 const ideaFields = draft => `
     <label for="f-title">Title</label><input id="f-title" value="${esc(draft.title)}">
-    <label for="f-desc">Description</label><textarea id="f-desc" rows="2">${esc(draft.description)}</textarea>
-    <label for="f-details">${draft.kind === 'food' ? 'Recipe' : 'Details'}</label><textarea id="f-details" rows="${draft.details ? 6 : 2}" placeholder="steps, tips, how to get there…">${esc(draft.details)}</textarea>
     <div class="grid2">
       <div><label for="f-kind">Type</label><select id="f-kind">${opts([['activity', 'Activity'], ['restaurant', 'Eat out'], ['food', 'Cook / buy']], draft.kind)}</select></div>
       <div><label for="f-stay">Stay</label><select id="f-stay">${stayOpts(draft.stay_id)}</select></div>
-      <div><label for="f-dur">Duration</label><input id="f-dur" value="${esc(draft.duration)}" placeholder="2 h"></div>
-      <div><label for="f-cost">Cost</label><input id="f-cost" value="${esc(draft.cost)}" placeholder="free"></div>
-      <div class="nofood" ${hasDogs() ? '' : 'hidden'}><label for="f-dogs">Dogs</label><select id="f-dogs">${opts([['unknown', 'Not sure'], ['yes', 'Dogs ok'], ['no', 'No dogs']], draft.dogs)}</select></div>
-      <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
     </div>
+    <label for="f-desc">Description</label><textarea id="f-desc" rows="2">${esc(draft.description)}</textarea>
     <div class="nofood"><label for="f-place">Place (name as on Google Maps)</label><input id="f-place" value="${esc(isCoords(draft.place) ? draft.title : draft.place)}" placeholder="Restaurant Adler, Hinterzarten"></div>
-    ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(hasPhoto(draft) ? draft.image_url : '')}" placeholder="optional">` : ''}
-    <div class="nofood"><label for="f-maps">Google Maps link</label><input id="f-maps" value="${esc(mapsLinkOf(draft))}" placeholder="filled in from the place"></div>
-    <div class="nofood"><label for="f-parking">Parking (optional)</label><input id="f-parking" value="${esc(draft.parking)}" placeholder="name or Google Maps link"></div>
-    <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
-    <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>`;
+    ${fold('f-more', 'list', draft.kind === 'food' ? 'Recipe, time, cost' : 'Details, time, cost', `
+      <label for="f-details">${draft.kind === 'food' ? 'Recipe' : 'Details'}</label><textarea id="f-details" rows="${draft.details ? 6 : 2}" placeholder="steps, tips, how to get there…">${esc(draft.details)}</textarea>
+      <div class="grid2">
+        <div><label for="f-dur">Duration</label><input id="f-dur" value="${esc(draft.duration)}" placeholder="2 h"></div>
+        <div><label for="f-cost">Cost</label><input id="f-cost" value="${esc(draft.cost)}" placeholder="free"></div>
+        <div class="nofood" ${hasDogs() ? '' : 'hidden'}><label for="f-dogs">Dogs</label><select id="f-dogs">${opts([['unknown', 'Not sure'], ['yes', 'Dogs ok'], ['no', 'No dogs']], draft.dogs)}</select></div>
+        <div class="nofood"><label for="f-weather">Weather</label><select id="f-weather">${opts([['any', 'Any weather'], ['snow', 'Needs snow'], ['dry', 'Dry only']], draft.weather)}</select></div>
+      </div>`)}
+    ${fold('f-links', 'link', 'Links and parking', `
+      <div class="nofood"><label for="f-maps">Google Maps link</label><input id="f-maps" value="${esc(mapsLinkOf(draft))}" placeholder="filled in from the place"></div>
+      <div class="nofood"><label for="f-parking">Parking</label><input id="f-parking" value="${esc(draft.parking)}" placeholder="name or Google Maps link"></div>
+      <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>
+      <label for="f-url">Website</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
+      ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(hasPhoto(draft) ? draft.image_url : '')}" placeholder="optional">` : ''}`)}`;
 
 function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
   const sim = draft.id ? [] : similarIdeas(draft.title);
+  const needCount = (draft.id ? S.bring.filter(b => b.idea_id === draft.id) : draft.needs || []).length;
   sheet(`
     <h2>${title}</h2>
     ${sim.length ? `<div class="card" style="background:var(--ember-soft);border:0;padding:0.7rem">
@@ -1268,9 +1403,8 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
       <div class="row wrap" style="margin-top:0.4rem">${sim.slice(0, 2).map(s => `<button class="btn small" data-upvote="${s.id}">${icon('up')} Vote “${esc(s.title)}” instead</button>`).join('')}</div>
     </div>` : ''}
     ${ideaFields(draft)}
-    <label>${draft.kind === 'food' ? 'Ingredients to buy / bring' : 'What we need'}</label><div id="f-needs"></div>
-    <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>
-    <p class="muted">${draft.lat != null ? `${icon('pin')} Location found` : 'No pin yet: it will be looked up from “Place”.'}</p>
+    ${fold('f-needs', draft.kind === 'food' ? 'cart' : 'bring', `${draft.kind === 'food' ? 'Ingredients' : 'What we need'}${needCount ? ` <span class="count">${needCount}</span>` : ''}`, `<div id="f-needs"></div>
+      <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges" aria-label="Add item"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>`)}
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="f-save">${saveLabel}</button></div>
   `, (el, close) => {
     const kindSync = () => el.querySelectorAll('.nofood').forEach(x => { x.style.display = $('#f-kind', el).value === 'food' || x.hidden ? 'none' : ''; });
@@ -1282,8 +1416,8 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
     const drawNeeds = () => {
       $('#f-needs', el).innerHTML = rows.map((n, k) => `<div class="need-row">
         <input class="grow" data-n="${k}" data-f="item" value="${esc(n.item)}" aria-label="Item">
-        <input class="qty" data-n="${k}" data-f="qty" value="${esc(n.qty)}" placeholder="how much" aria-label="How much ${esc(n.item)}">
-        <button type="button" class="btn small ghost" data-rm="${k}" aria-label="Remove ${esc(n.item)}">${icon('trash')}</button></div>
+        <input class="qty" data-n="${k}" data-f="qty" value="${esc(n.qty)}" placeholder="Amount" aria-label="How much ${esc(n.item)}">
+        <button type="button" class="icon-only" data-rm="${k}" aria-label="Remove ${esc(n.item)}">${icon('trash')}</button></div>
         <div style="margin:-0.1rem 0 0.5rem">${eachSwitch(`data-each="${k}"`, n.each)}</div>`).join('') || '<span class="muted">Nothing yet</span>';
       el.querySelectorAll('[data-n]').forEach(x => x.oninput = () => { rows[x.dataset.n][x.dataset.f] = x.value; });
       el.querySelectorAll('[data-each]').forEach(b => b.onclick = () => { const n = rows[b.dataset.each]; n.each = n.each ? 0 : 1; drawNeeds(); });
@@ -1368,7 +1502,7 @@ function scheduleForm(x) {
       <div><label for="s-slot">When</label><select id="s-slot">${slotOpts(x.slot || 'afternoon')}</select></div>
     </div>
     <label for="s-kind">Type</label><select id="s-kind">${opts(Object.entries(ITEM_KINDS).map(([k, [, l]]) => [k, l]), x.kind)}</select>
-    ${isNew ? `<label for="s-idea">From an idea (optional)</label><select id="s-idea">${opts([['', '–'], ...ideasList.map(i => [i.id, `${i.score} pts · ${i.title}`])], x.idea_id)}</select>` : ''}
+    ${isNew ? `<label for="s-idea">From an idea (optional)</label><select id="s-idea">${opts([['', '–'], ...ideasList.map(i => [i.id, `${i.title} (${pts(i.score)})`])], x.idea_id)}</select>` : ''}
     <label for="s-title">Title</label><input id="s-title" value="${esc(x.title)}" placeholder="e.g. Raclette night, Nap & board games">
     <label for="s-note">Note</label><input id="s-note" value="${esc(x.note)}" placeholder="meet 10:00 at the car">
     <div id="s-cook-wrap"><label for="s-cook">Who cooks</label><select id="s-cook">${memberOpts(x.cook_id, '–')}</select></div>
@@ -1464,14 +1598,12 @@ function bringAddSheet() {
     $('#b-manual', el).onclick = () => bringForm({ item: ta.value.trim() });
     $('#b-ai', el)?.addEventListener('click', async e => {
       if (!ta.value.trim()) return toast('Type or say what people bring', true);
-      e.currentTarget.innerHTML = '<span class="spinner"></span> Sorting…';
-      try { const r = await api('POST', '/api/ai/bring', { text: ta.value }); previewBring(r.items); }
-      catch (err) { toast(err.message, true); }
+      busy(e.currentTarget, 'Sorting…', async () => { const r = await api('POST', '/api/ai/bring', { text: ta.value }); previewBring(r.items); });
     });
   });
 }
 
-function bringForm(b = {}) {
+function bringForm(b = {}, all = [b.id]) { // all: the same "each person" thing listed for several activities
   const isNew = !b.id;
   sheet(`
     <h2>${isNew ? 'Add item' : 'Edit item'}</h2>
@@ -1491,12 +1623,12 @@ function bringForm(b = {}) {
     $('#b-save', el).onclick = async () => {
       const body = { item: $('#b-item', el).value.trim(), qty: $('#b-qty', el).value, category: $('#b-cat', el).value, assignee_id: Number($('#b-who', el).value) || null, note: $('#b-note', el).value, each: !!$('#b-each', el).value };
       if (!body.item) return toast('What is it?', true);
-      await act(() => isNew ? api('POST', '/api/bring', body) : api('PATCH', `/api/bring/${b.id}`, body));
+      await act(() => isNew ? api('POST', '/api/bring', body) : Promise.all(all.map(id => api('PATCH', `/api/bring/${id}`, body))));
       close();
     };
     $('#b-del', el)?.addEventListener('click', async () => {
       if (!(await ask(`Delete “${b.item}”?`))) return;
-      await act(() => api('DELETE', `/api/bring/${b.id}`), 'Removed'); close();
+      await act(() => Promise.all(all.map(id => api('DELETE', `/api/bring/${id}`))), 'Removed'); close();
     });
   });
 }
@@ -1515,7 +1647,7 @@ async function adminSheet() {
     </div>`).join('')}
     ${singles.length ? `<div class="section-title">Not in a group</div>
     <div class="card" style="padding:0.25rem 0.9rem">${singles.map(m => `<div class="bring-row">
-      <label class="pick grow"><input type="checkbox" value="${m.id}"> ${who(m)}</label>${bin(m)}
+      <label class="check-row grow"><input type="checkbox" value="${m.id}"> ${who(m)}</label>${bin(m)}
     </div>`).join('')}</div>
     ${singles.length > 1 ? `<button class="btn light block" id="a-group">${icon('users')} Make a new group of the ticked</button>` : ''}` : ''}
     <div class="section-title">${icon('add')} Add a person</div>
@@ -1631,40 +1763,40 @@ window.addEventListener('hashchange', useRejoinLink);
 function settingsSheet() {
   const m = me();
   sheet(`
-    <h2>Trip settings</h2>
-    <button class="switch ${isEasy() ? 'on' : ''}" id="t-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view on this phone<small>Large text, strong contrast, read-aloud buttons, fewer details</small></span></button>
-    <button class="switch ${ls.get('voice') === '1' ? 'on' : ''}" id="t-voice" aria-pressed="${ls.get('voice') === '1'}"><span class="knob"></span><span>Voice assistant button<small>Always on in easy view. Reads the screen and does what you say.</small></span></button>
-    <label for="t-name">Trip name</label><input id="t-name" value="${esc(S.trip_name)}">
-    <div class="grid2">
-      <div><label for="t-size">People</label><input id="t-size" type="number" min="1" max="50" value="${esc(S.trip?.group_size || S.members.length)}"></div>
-      <div><label for="t-dogs">Dogs</label><input id="t-dogs" value="${esc(S.trip?.dogs)}" placeholder="none"></div>
-    </div>
-    <label for="t-notes">Notes for planning</label><textarea id="t-notes" rows="2" placeholder="diet, interests, kids, car…">${esc(S.trip?.notes)}</textarea>
-    <p class="muted">The AI uses these for ideas, recipes and the plan.</p>
-    <div class="section-title">${icon('home')} Stays (Airbnbs)</div>
-    ${S.stays.map(s => `
+    <h2>Settings</h2>
+    <div class="me"><span>${m?.emoji}</span><b>${esc(m?.name)}</b>${m?.admin ? '<span class="tag">admin</span>' : ''}</div>
+    <button class="switch ${isEasy() ? 'on' : ''}" id="t-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view on this phone<small>Large text, strong contrast, read aloud</small></span></button>
+    <button class="switch ${ls.get('voice') === '1' ? 'on' : ''}" id="t-voice" aria-pressed="${ls.get('voice') === '1'}"><span class="knob"></span><span>Voice assistant button<small>Reads the screen and does what you say. Always on in easy view.</small></span></button>
+    <div style="height:0.9rem"></div>
+    ${fold('set-trip', 'edit', 'Trip details', `
+      <label for="t-name">Trip name</label><input id="t-name" value="${esc(S.trip_name)}">
+      <div class="grid2">
+        <div><label for="t-size">People</label><input id="t-size" type="number" inputmode="numeric" min="1" max="50" value="${esc(S.trip?.group_size || S.members.length)}"></div>
+        <div><label for="t-dogs">Dogs</label><input id="t-dogs" value="${esc(S.trip?.dogs)}" placeholder="none"></div>
+      </div>
+      <label for="t-notes">Notes for planning (the AI uses these)</label><textarea id="t-notes" rows="2" placeholder="diet, interests, kids, car…">${esc(S.trip?.notes)}</textarea>
+      <button class="btn ember block" id="t-save" style="margin-top:0.75rem">Save trip details</button>`)}
+    ${fold('set-stays', 'home', `Stays <span class="count">${S.stays.length}</span>`, `
+      ${S.stays.map(s => `
       <div class="card" data-stay-card="${s.id}" style="border-left:6px solid ${stayColor(s)}">
-        <label>Name</label><input data-f="name" value="${esc(s.name)}" placeholder="Name">
+        <label>Name</label><input data-f="name" value="${esc(s.name)}" placeholder="Name" aria-label="Name">
         <label>Address</label>
-        <div class="row"><input data-f="address" value="${esc(s.address)}" placeholder="Street, town"><button class="btn light" data-geo="${s.id}" aria-label="Find on map">${icon('pin')}</button></div>
+        <div class="row"><input data-f="address" value="${esc(s.address)}" placeholder="Street, town" aria-label="Address"><button class="btn light" data-geo="${s.id}" aria-label="Find on map">${icon('pin')}</button></div>
         <div class="muted" data-geo-status="${s.id}">${s.lat != null ? 'Found on the map' : 'No pin yet: tap the pin button after entering the address'}</div>
         <div class="grid2">
-          <div><label>Check-in</label><input type="date" data-f="start_date" value="${esc(s.start_date)}"></div>
-          <div><label>Check-out</label><input type="date" data-f="end_date" value="${esc(s.end_date)}"></div>
+          <div><label>Check-in</label><input type="date" data-f="start_date" value="${esc(s.start_date)}" aria-label="Check-in"></div>
+          <div><label>Check-out</label><input type="date" data-f="end_date" value="${esc(s.end_date)}" aria-label="Check-out"></div>
         </div>
         <div class="row" style="margin-top:0.6rem"><button class="btn small danger" data-del-stay="${s.id}">Remove</button><button class="btn small right" data-save-stay="${s.id}">Save stay</button></div>
       </div>`).join('')}
-    <button class="btn light block" id="add-stay">${icon('add')} Add stay</button>
-    <div class="section-title">You</div>
-    <div class="card"><div class="row"><span style="font-size:1.6rem">${m?.emoji}</span><b class="grow">${esc(m?.name)}</b></div></div>
-    <div class="section-title">${icon('link')} Re-join links</div>
-    <p class="muted">For a new phone or after logging out. Whoever opens a link is that person, so send it only to them.</p>
-    <div class="card" id="t-links" style="padding:0.25rem 0.9rem"><p class="muted">Loading…</p></div>
-    <button class="btn light block" id="t-addperson">${icon('users')} ${m?.admin ? 'People and groups' : 'Become admin'}</button>
-    <button class="btn light block" id="t-install" style="margin-top:0.5rem">${icon('home')} Install the app on this phone</button>
-    ${DEMO ? '<button class="btn light block" id="demo-reset">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
-    ${S.schedule.length ? '' : `<button class="btn ghost block" id="t-redo" style="margin-top:0.5rem">${icon('sparkle')} Run the trip setup again</button>`}
-    <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn ember" id="t-save">Save trip details</button></div>
+      <button class="btn light block" id="add-stay">${icon('add')} Add stay</button>`, !S.stays.length)}
+    ${fold('set-links', 'link', 'Re-join links', `
+      <p class="muted">For a new phone. Whoever opens a link is that person, so send it only to them.</p>
+      <div id="t-links"><p class="muted">Loading…</p></div>`)}
+    <button class="fold rowbtn" id="t-addperson">${icon('users')}<span class="grow">${m?.admin ? 'People and groups' : 'Become admin'}</span>${icon('right')}</button>
+    <button class="fold rowbtn" id="t-install">${icon('install')}<span class="grow">Install the app on this phone</span></button>
+    ${S.schedule.length ? '' : `<button class="fold rowbtn" id="t-redo">${icon('sparkle')}<span class="grow">Run the trip setup again</span></button>`}
+    ${DEMO ? '<button class="btn light block" id="demo-reset" style="margin-top:0.55rem">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
   `, (el, close) => {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
     showLinks($('#t-links', el));
@@ -1672,8 +1804,7 @@ function settingsSheet() {
     $('#t-install', el).onclick = installApp;
     $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {
-      await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved');
-      close();
+      await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved').catch(() => {});
     };
     $('#t-redo', el)?.addEventListener('click', async () => { await act(() => api('PATCH', '/api/trip', { setup_done: false })); close(); });
     const fields = id => {
@@ -1709,26 +1840,26 @@ function settingsSheet() {
 }
 
 /** In-app yes/no dialog (window.confirm is blocked in some contexts). */
-function ask(question, yes = 'Delete') {
+function ask(question, yes = 'Delete', no = 'Cancel') {
   return new Promise(resolve => {
     const wrap = document.createElement('div');
-    wrap.className = 'backdrop';
-    wrap.style.zIndex = 950;
-    wrap.innerHTML = `<div class="sheet" role="alertdialog" aria-modal="true"><div class="grab"></div><h2>${esc(question)}</h2>
-      <div class="actions"><button class="btn ghost" data-a="0">Cancel</button><button class="btn danger" data-a="1">${esc(yes)}</button></div></div>`;
+    wrap.className = 'backdrop dialog';
+    wrap.innerHTML = `<div class="askbox" role="alertdialog" aria-modal="true" aria-label="${esc(question)}"><p>${esc(question)}</p>
+      <div class="actions"><button class="btn ghost" data-a="0">${esc(no)}</button><button class="btn danger" data-a="1">${esc(yes)}</button></div></div>`;
     $('#sheet-root').append(wrap);
+    const done = v => { wrap.remove(); cancelAsk = null; resolve(v); };
+    cancelAsk = () => done(false);
     wrap.onclick = e => {
       const a = e.target.closest('[data-a]')?.dataset.a;
-      if (a === undefined && e.target !== wrap) return;
-      wrap.remove();
-      resolve(a === '1');
+      if (a !== undefined) done(a === '1'); else if (e.target === wrap) done(false);
     };
+    $('[data-a="0"]', wrap).focus();
+    armBack();
   });
 }
 
 function menu(title, buttons) {
-  sheet(`<h2>${esc(title)}</h2>${buttons.map((b, n) => `<button class="btn ${b.cls || 'light'} block" style="margin-bottom:0.5rem" data-m="${n}">${b.label}</button>`).join('')}
-    <button class="btn ghost block" data-close>Cancel</button>`, (el, close) => {
+  sheet(`<h2>${esc(title)}</h2>${buttons.map((b, n) => `<button class="menuitem ${b.cls || ''}" data-m="${n}">${b.label}</button>`).join('')}`, (el, close) => {
     el.querySelectorAll('[data-m]').forEach(btn => btn.onclick = async () => {
       const b = buttons[Number(btn.dataset.m)];
       try { await b.run(); } catch {} finally { if (!b.keep) close(); }
@@ -1918,12 +2049,11 @@ function assistant() {
 // ---------- events ----------
 document.addEventListener('click', async e => {
   const t = e.target.closest('button, [data-bedit], [data-item-menu]');
-  if (!t || t.closest('#sheet-root')) return;
+  if (!t || t.closest('#sheet-root') || e.target.closest('a')) return; // links inside a row just open
   const d = t.dataset;
 
   if (d.mode) { setMode(d.mode); render(); window.scrollTo(0, 0); return; }
-  if (d.tab) { ui.tab = d.tab; ls.set('tab', d.tab); render(); requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, 0))); return; }
-  if (d.stay) { ui.stayFilter = d.stay; return render(); }
+  if (d.tab) return goTab(d.tab);
   if (d.kind) { ui.kindFilter = d.kind; return render(); }
   if (d.day) { ui.day = d.day; render(); if (isEasy()) speak(fmtDay(d.day, true)); return; }
 
@@ -1934,8 +2064,15 @@ document.addEventListener('click', async e => {
   }
   if (d.vote) {
     const i = S.ideas.find(x => x.id === Number(d.vote));
-    const v = Number(d.v);
-    return act(() => api('POST', `/api/ideas/${d.vote}/vote`, { value: myVote(i).value === v ? 0 : v }));
+    const old = myVote(i).value;
+    const vote = value => quick(() => {
+      const x = S.ideas.find(y => y.id === i.id);
+      let mine = x.votes.find(y => y.member_id === S.me);
+      if (!mine) x.votes.push(mine = { member_id: S.me, value: 0, star: 0 });
+      x.score += value - mine.value;
+      mine.value = value;
+    }, () => api('POST', `/api/ideas/${i.id}/vote`, { value }), value ? `${value > 0 ? 'Yes' : 'No'}: ${i.title}` : 'Vote removed', value === old ? null : () => vote(old));
+    return vote(old === Number(d.v) ? 0 : Number(d.v));
   }
   if (d.star) return act(() => api('POST', `/api/ideas/${d.star}/star`), 'Your must-do for this stay');
   if (d.sayIdea) {
@@ -1970,15 +2107,19 @@ document.addEventListener('click', async e => {
     ]);
   }
   if (d.fill) return fillSheet(ui.day, d.fill);
-  if (d.addSlot !== undefined) return fillSheet(ui.day, 'afternoon');
   if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)));
   if (d.bdone) {
     const b = S.bring.find(x => x.id === Number(d.bdone));
-    return act(() => api('PATCH', `/api/bring/${b.id}`, { done: !b.done }));
+    const done = b.done ? 0 : 1;
+    return quick(() => { b.done = done; }, () => api('PATCH', `/api/bring/${b.id}`, { done: !!done }));
   }
   if (d.addlink) return stayLinkForm(stay(Number(d.addlink)));
   if (d.unlink) return ask('Remove this link for everyone?', 'Remove').then(ok => ok && act(() => api('DELETE', `/api/stay-links/${d.unlink}`), 'Removed'));
-  if (d.pack) return act(() => tickItem(d.pack, Number(d.member) || S.me));
+  if (d.pack) {
+    const who = Number(d.member) || S.me, on = !iPacked(d.pack, who), key = itemKey(d.pack);
+    return quick(() => { S.packed = (S.packed || []).filter(p => p.member_id !== who || p.item !== key).concat(on ? { member_id: who, item: key } : []); },
+      () => api('POST', '/api/packed', { item: d.pack, member_id: who, packed: on }));
+  }
   if (d.need) {
     const b = S.bring.find(x => x.id === Number(d.need));
     if (b.assignee_id == null) return act(() => api('POST', `/api/bring/${b.id}/claim`), `${paired() ? 'We bring' : 'You bring'}: ${b.item}`);
@@ -1990,19 +2131,21 @@ document.addEventListener('click', async e => {
     const open = S.bring.filter(b => b.idea_id === Number(d.buyAll) && !b.each && b.assignee_id == null);
     return act(async () => { for (const b of open) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); }, `${open.length} items on your list now`);
   }
-  if (d.claim) return act(() => api('POST', `/api/bring/${d.claim}/claim`), 'On your list now');
-  if (d.bedit) return bringForm(S.bring.find(x => x.id === Number(d.bedit)));
+  if (d.claim) {
+    const b = S.bring.find(x => x.id === Number(d.claim));
+    return quick(() => { b.assignee_id = S.me; }, () => api('POST', `/api/bring/${b.id}/claim`), `On your list: ${b.item}`, () => act(() => api('PATCH', `/api/bring/${b.id}`, { assignee_id: null })));
+  }
+  if (d.bedit) return bringForm(S.bring.find(x => x.id === Number(d.bedit)), (d.all || d.bedit).split(',').map(Number));
   if (d.bwho) {
     const b = S.bring.find(x => x.id === Number(d.bwho));
     return menu(`Who brings ${b.item}?`, [
-      ...S.members.map(m => ({ label: `${m.emoji} ${esc(m.name)}`, cls: m.id === b.assignee_id ? '' : 'light', run: () => act(() => api('PATCH', `/api/bring/${b.id}`, { assignee_id: m.id })) })),
+      ...S.members.map(m => ({ label: `${m.emoji} ${esc(m.name)}`, cls: m.id === b.assignee_id ? 'on' : '', run: () => act(() => api('PATCH', `/api/bring/${b.id}`, { assignee_id: m.id })) })),
       { label: 'Nobody yet (open)', run: () => act(() => api('PATCH', `/api/bring/${b.id}`, { assignee_id: null })) },
     ]);
   }
 
   switch (d.act) {
     case 'settings': return settingsSheet();
-    case 'easy': setEasy(!isEasy()); return render();
     case 'archived': ui.showArchived = !ui.showArchived; return render();
     case 'tip-next': ui.tipIdx = (ui.tipIdx || 0) + 1; if (ui.tipIdx >= planTipsLocal().filter(x => !dismissed().has(x.id)).length) ui.tipIdx = 0; return render();
     case 'tip-off': { const off = dismissed(); off.add(ui.tipNow.id); ls.set('tips-off', JSON.stringify([...off].slice(-200))); return render(); }
@@ -2064,7 +2207,16 @@ window.addEventListener('offline', () => { online = false; if (!isBusy()) render
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (!document.hidden) refresh(); }, DEMO ? 15000 : 60000); // fallback if live updates drop
 connectLive();
-if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if (!DEMO && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    // an installed app can stay open for days: look for updates when it comes back to the front
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let first = !navigator.serviceWorker.controller, waiting = false;
+  const reload = () => { if (waiting && !isBusy() && !$('#sheet-root').children.length) { waiting = false; location.reload(); } };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (first) { first = false; return; } waiting = true; reload(); });
+  document.addEventListener('visibilitychange', reload);
+}
 
 // Share target: Android "Share → Trip Planner" drops text/url into the idea box
 const shared = new URLSearchParams(location.search);
