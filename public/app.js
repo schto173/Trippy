@@ -3,6 +3,7 @@ import { groupIds, splitGroups, personalList, itemKey } from './group.js';
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
 import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
+import { dayStops, dayRoute, homes, numbers } from './day.js';
 import { dishName, chefkochSearch, siteOf } from './recipes.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
@@ -20,6 +21,7 @@ const SLOTS = [
 ];
 const hasDogs = () => !!S?.trip?.dogs;
 const isMeal = slot => SLOTS.find(s => s.id === slot)?.meal || false;
+const TYPES = [['activity', 'Things to do'], ['restaurant', 'Eat out'], ['food', 'Cook together']];
 const KIND = { activity: { icon: 'hike', label: 'Activity' }, restaurant: { icon: 'food', label: 'Eat out' }, food: { icon: 'cook', label: 'Cook / buy' } };
 const ITEM_KINDS = { activity: ['hike', 'Activity'], meal: ['soup', 'Meal'], downtime: ['rest', 'Downtime'], travel: ['travel', 'Travel'] };
 const WX = { sun: ['day', 'Sunny'], cloud: ['cloud', 'Cloudy'], rain: ['rain', 'Rain'], snow: ['snow', 'Snow'] };
@@ -41,7 +43,7 @@ const store = {
 };
 
 let S = null; // server state
-const ui = { tab: ls.get('tab') || 'ideas', stayFilter: 'all', kindFilter: 'all', showArchived: false, day: null, othersOpen: false, openVoted: new Set() };
+const ui = { tab: ls.get('tab') || 'ideas', stayFilter: 'all', showArchived: false, day: null, othersOpen: false };
 let online = navigator.onLine;
 let map = null;
 try { S = JSON.parse(ls.get('state') || 'null'); } catch { S = null; }
@@ -163,6 +165,7 @@ async function refresh({ force = false } = {}) {
   if (JSON.stringify(S) + online === before && !pendingRender) return;
   if (ui.setupView && !S?.trip?.setup_done) return; // don't wipe the onboarding form; it redraws itself
   const sheetOpen = $('#sheet-root').children.length > 0;
+  if (sheetIdea && !cancelAsk) ideaSheet(sheetIdea.id, sheetIdea.opt);
   if (sheetOpen || (!force && isBusy())) { pendingRender = !sheetOpen || pendingRender; return; }
   pendingRender = false;
   render();
@@ -174,9 +177,9 @@ async function quick(change, send, okMsg, undo) {
   navigator.vibrate?.(8);
   const old = JSON.stringify(S);
   change();
-  if (!$('#sheet-root').children.length) render();
+  if (sheetIdea) ideaSheet(sheetIdea.id, sheetIdea.opt); else if (!$('#sheet-root').children.length) render();
   try { await send(); if (okMsg) toast(okMsg, false, undo); }
-  catch (e) { toast(e.message, true); S = JSON.parse(old); render(); }
+  catch (e) { toast(e.message, true); S = JSON.parse(old); if (sheetIdea) ideaSheet(sheetIdea.id, sheetIdea.opt); else if (!$('#sheet-root').children.length) render(); }
   await refresh({ force: true });
 }
 
@@ -192,7 +195,7 @@ async function act(fn, okMsg) {
 
 const isBusy = () => {
   const a = document.activeElement;
-  return rec || (a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName)) || (ui.tab === 'map' && map);
+  return rec || (a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName)) || !!$('.leaflet-popup');
 };
 // redraw postponed remote changes as soon as the user is done typing
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !isBusy() && !$('#sheet-root').children.length) { pendingRender = false; render(); } }, 50));
@@ -523,104 +526,102 @@ function composeBox() {
     </div>`;
 }
 
+/** Coloured by type, so the list can be read without reading. */
+const tile = i => (hasPhoto(i) ? `<img class="tile" src="${esc(i.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+  : `<span class="tile t-${KIND[i.kind] ? i.kind : 'activity'}">${icon((KIND[i.kind] || KIND.activity).icon)}</span>`);
+
+function ideaRow(i, { scheduled, best }) {
+  const v = myVote(i);
+  const mine = v.star ? ['star', 'your must-do'] : v.value > 0 ? ['up', 'you said yes'] : v.value < 0 ? ['down', 'you said no'] : null;
+  const info = [i.duration, i.cost, !i.duration && !i.cost && S.stays.length > 1 && i.stay_id && stay(i.stay_id)?.name].filter(Boolean).map(esc).join(' · ');
+  return `<button class="irow" data-open-idea="${i.id}" aria-label="${esc(i.title)}, ${pts(i.score)}${mine ? `, ${mine[1]}` : ', not voted yet'}. Open">
+    ${tile(i)}
+    <span class="grow"><b>${esc(i.title)}</b><span class="info">${scheduled.has(i.id) ? `<span class="planned">${icon('plan')}planned</span>` : ''}${info ? `<span>${info}</span>` : ''}</span></span>
+    ${mine ? `<span class="myvote ${mine[0]}">${icon(mine[0])}</span>` : ''}
+    <span class="pts ${best === i ? 'best' : ''}">${best === i ? icon('crown') : ''}${i.score}</span>
+  </button>`;
+}
+
+const waiting = () => S.ideas.filter(i => !i.archived && !myVote(i).value && !myVote(i).star && (ui.stayFilter === 'all' || String(i.stay_id) === ui.stayFilter));
+
 function renderIdeas(view) {
   const live = S.ideas.filter(i => !i.archived);
-  const unvoted = live.filter(i => { const v = myVote(i); return !v.value && !v.star; });
-  const ideas = S.ideas.filter(i =>
-    (ui.showArchived || !i.archived) &&
-    (ui.stayFilter === 'all' || String(i.stay_id) === ui.stayFilter) &&
-    (ui.kindFilter === 'all' || (ui.kindFilter === 'food' ? i.kind !== 'activity' : i.kind === 'activity')));
-  const scheduled = new Set(S.schedule.map(s => s.idea_id));
-  // what I voted on shrinks to a title at the bottom; tap it to get the card back
-  const voted = ideas.filter(i => !unvoted.includes(i) && !i.archived);
-  // the rank is over all ideas, whatever is filtered
-  const card = i => ideaCard(i, live.indexOf(i), scheduled.has(i.id));
-  const big = ideas.filter(i => !voted.includes(i));
-  const planning = mode() === 'planning';
+  const shown = live.filter(i => ui.stayFilter === 'all' || String(i.stay_id) === ui.stayFilter);
+  const open = waiting();
+  const voted = shown.filter(i => !open.includes(i));
+  const old = S.ideas.filter(i => i.archived && !i.hidden);
+  const ctx = { scheduled: new Set(S.schedule.map(s => s.idea_id)), best: live.find(i => i.score > 1) };
+  const list = l => `<div class="ilist">${l.map(i => ideaRow(i, ctx)).join('')}</div>`;
   view.innerHTML = `
     ${composeBox()}
-    ${planning && live.length ? `<div class="votecount">
-      <div class="row"><b class="grow">${unvoted.length ? `${unvoted.length} idea${unvoted.length > 1 ? 's' : ''} to vote on` : `${icon('check')} You voted on every idea`}</b>
-        <span class="muted" aria-label="Votes so far per person">${S.members.map(mm => `${mm.emoji}${live.filter(i => i.votes.some(v => v.member_id === mm.id)).length}`).join(' ')}</span></div>
-      <div class="progress"><div style="width:${(100 * (live.length - unvoted.length)) / live.length}%"></div></div>
+    ${S.stays.length > 1 && live.length ? `<div class="chips" role="group" aria-label="Which stay">
+      ${[['all', 'All'], ...S.stays.map(s => [String(s.id), s.name])].map(([k, l]) => `<button class="chip ${ui.stayFilter === k ? 'on' : ''}" data-stayf="${k}" aria-pressed="${ui.stayFilter === k}">${esc(l)}</button>`).join('')}
     </div>` : ''}
-    <div class="chips" role="group" aria-label="Filter ideas">
-      ${S.stays.length > 1 ? `<label class="chip pickchip ${ui.stayFilter === 'all' ? '' : 'on'}"><span class="sr">Stay</span><select id="stayfilter">${opts([['all', 'All stays'], ...S.stays.map(s => [s.id, s.name])], ui.stayFilter)}</select>${icon('down-small')}</label>` : ''}
-      ${[['all', '', 'All'], ['activity', 'hike', 'Things to do'], ['food', 'food', 'Food']].map(([k, ic, l]) =>
-        `<button class="chip ${ui.kindFilter === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${ui.kindFilter === k}">${ic ? icon(ic) : ''}${l}</button>`).join('')}
-      ${S.ideas.some(i => i.archived) ? `<button class="chip ${ui.showArchived ? 'on' : ''}" data-act="archived" aria-pressed="${ui.showArchived}">${icon('archive')}Archived</button>` : ''}
-    </div>
     ${S.stays.filter(s => String(s.id) === ui.stayFilter).map(stayLinks).join('')}
-    <div style="margin-top:0.6rem">
-      ${big.length ? big.map(card).join('') : voted.length ? '' :
-        `<div class="empty">${icon('idea')}<p>${live.length ? 'Nothing here with this filter.' : 'No ideas yet. Talk or paste a link above.'}</p></div>`}
-    </div>
-    ${voted.length ? `<div class="section-title">${icon('check')} You voted on <span class="count">${voted.length}</span></div>
-      <div class="votedlist">${voted.map(i => {
-        const v = myVote(i);
-        const open = ui.openVoted.has(i.id);
-        return `<button class="voted" data-voted="${i.id}" aria-expanded="${open}">
-          <span class="mine ${v.value < 0 ? 'no' : ''}" role="img" aria-label="${v.star ? 'Your must-do' : v.value < 0 ? 'You said no' : 'You said yes'}">${icon(v.star ? 'star' : v.value < 0 ? 'down' : 'up')}</span>
-          <span class="grow">${esc(i.title)}</span><span class="muted">${pts(i.score)}</span></button>${open ? card(i) : ''}`;
-      }).join('')}</div>` : ''}`;
-  $('#stayfilter')?.addEventListener('change', e => { ui.stayFilter = e.target.value; e.target.blur(); render(); });
+    ${open.length ? `<div class="votenow"><div class="grow"><b>${open.length} to vote on</b><span class="muted" aria-label="Votes so far per person">${S.members.map(mm => `${mm.emoji} ${live.filter(i => i.votes.some(v => v.member_id === mm.id)).length}`).join('  ')}</span></div>
+        <button class="btn" data-act="vote-start">${icon('up')} Start voting</button></div>
+      ${TYPES.map(([k, l]) => { const g = open.filter(i => (KIND[i.kind] ? i.kind : 'activity') === k); return g.length ? `<h2 class="type t-${k}">${l} <span>${g.length}</span></h2>${list(g)}` : ''; }).join('')}` : ''}
+    ${!shown.length ? `<div class="empty">${icon('idea')}<p>${live.length ? 'No ideas for this stay yet.' : 'No ideas yet. Talk or paste a link above.'}</p></div>` : ''}
+    ${voted.length ? `<h2 class="type">You voted on <span>${voted.length}</span></h2>${list(voted)}` : ''}
+    ${old.length ? `<button class="lnk quiet" data-act="archived" aria-expanded="${ui.showArchived}" style="margin-top:0.8rem">${icon('archive')} ${ui.showArchived ? 'Hide' : 'Show'} ${old.length} archived</button>${ui.showArchived ? list(old) : ''}` : ''}`;
   const ta = $('#magic');
   const grow = () => { if (isEasy()) return; ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, 200)}px`; };
   ta.oninput = () => { ls.set('draft', ta.value); ta.closest('.compose').classList.toggle('used', !!ta.value || !S.ai); grow(); };
   if (ta.value) grow();
 }
 
-function ideaCard(i, n, isScheduled) {
-  const v = myVote(i);
-  const easy = isEasy();
+/** Everything about one idea, and where you vote. With item: opened from the plan. voting: go on to the next one after a vote. */
+function ideaSheet(id, { item = null, voting = false } = {}) {
+  const i = S.ideas.find(x => x.id === id);
+  if (item) item = S.schedule.find(x => x.id === item.id);
+  if (!i || (item === undefined)) { sheetBack = null; return closeSheet?.(); }
+  const v = myVote(i), easy = isEasy(), food = i.kind === 'food';
+  const stop = item && dayStops({ ...S, date: item.date }).find(s => s.item.id === item.id);
+  const left = voting ? waiting().length : 0;
   const tags = [
-    isScheduled && `${icon('plan')}in the plan`,
+    !item && S.schedule.some(x => x.idea_id === i.id) && `${icon('plan')}in the plan`,
     i.duration && `${icon('clock')}${esc(i.duration)}`,
     i.cost && `${icon('euro')}${esc(i.cost)}`,
     i.weather === 'snow' ? `${icon('snow')}needs snow` : i.weather === 'dry' ? `${icon('sun')}dry weather` : null,
+    !food && hasDogs() && i.dogs === 'yes' && `${icon('dog')}dogs ok`,
+    !food && hasDogs() && i.dogs === 'no' && `${icon('nodog')}no dogs`,
   ].filter(Boolean).map(t => `<span class="tag">${t}</span>`).join('');
-  const dogTag = i.dogs === 'yes' ? `<span class="tag ok">${icon('dog')}dogs ok</span>` : i.dogs === 'no' ? `<span class="tag warn">${icon('nodog')}no dogs</span>` : '';
-  const voters = i.votes.map(x => `${face(x.member_id)}${x.star ? '⭐' : x.value < 0 ? '👎' : ''}`).join(' ');
-  const top = n < 3 && i.score > 0 && !i.archived;
-  const k = KIND[i.kind] || KIND.activity;
-  const lbl = t => easy ? ` ${t}` : '';
-  return `
-    <article class="card idea ${i.archived ? 'archived' : ''} ${top && n === 0 ? 'best' : ''}">
-      ${top ? `<div class="rank">${icon(n === 0 ? 'crown' : 'star')}${['Top pick', 'Runner-up', 'Third place'][n]}</div>` : ''}
-      <div class="row" style="align-items:flex-start">
-        ${hasPhoto(i) ? photoBlock(i) : `<div class="kind-badge ${i.kind !== 'activity' ? 'food' : ''}" title="${k.label}">${icon(k.icon)}</div>`}
-        <div class="grow">
-          <h3>${esc(i.title)}</h3>
-          <div class="muted">${esc(i.stay_id && stay(i.stay_id)?.name || 'Any stay')}</div>
-          ${easy ? '' : `<div class="voters" aria-label="Votes">${voters}</div>`}
-        </div>
-        <div class="score" aria-label="${pts(i.score)}">${i.score}<small>${Math.abs(i.score) === 1 ? 'point' : 'points'}</small></div>
-      </div>
-      ${hasPhoto(i) ? '' : photoBlock(i)}
-      ${i.description ? `<p style="margin:0.5rem 0 0.25rem">${esc(i.description)}</p>` : ''}
-      <div>${tags}${i.kind === 'food' || !hasDogs() ? '' : dogTag}</div>
-      ${i.details ? `<details class="idetails" ${keepOpen(`idea-${i.id}`, easy)}><summary>${icon(i.kind === 'food' ? 'cook' : 'list')} ${i.kind === 'food' ? 'Recipe' : 'Details'}${icon('down-small')}</summary>
-        <div class="dtext">${esc(i.details).replace(/\n/g, '<br>')}</div>
-        <button class="btn small light" data-say-details="${i.id}">${icon('speak')} Read ${i.kind === 'food' ? 'the recipe' : 'aloud'}</button></details>` : ''}
-      ${needsBlock(i)}
-      <div class="links">
-        ${mapsLinkOf(i) ? `<a class="lnk" href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
-        ${parkingUrl(i) ? `<a class="lnk" href="${esc(parkingUrl(i))}" target="_blank" rel="noopener" aria-label="${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}">${icon('nav')} Parking</a>` : ''}
-        ${i.source_url ? `<a class="lnk" href="${esc(i.source_url)}" target="_blank" rel="noopener">${icon('cook')} Recipe: ${esc(siteOf(i.source_url))}</a>` : ''}
-        ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon(i.kind === 'food' ? 'cook' : 'link')} ${i.kind === 'food' ? esc(siteOf(i.url)) : 'Website'}</a>` : ''}
-        ${i.kind === 'food' && !(i.source_url && i.url) ? `<button class="lnk ${i.source_url || i.url ? 'quiet' : ''}" data-recipe="${i.id}">${icon(i.source_url || i.url ? 'add' : 'cook')} ${i.source_url ? 'Own link' : 'Find a recipe'}</button>` : ''}
-        ${komootRoute(i.route_url) ? `<button class="lnk" data-route="${i.id}">${icon('hike')} Komoot route</button>` : isHike(i) ? `<button class="lnk quiet" data-route-add="${i.id}">${icon('add')} Route</button>` : ''}
-        ${S.bring.some(b => b.idea_id === i.id) ? '' : `<button class="lnk quiet" data-needs-edit="${i.id}" aria-label="Add something to bring for ${esc(i.title)}">${icon('add')} To bring</button>`}
-      </div>
-      <div class="votebar">
-        <button class="vote main ${v.value > 0 ? 'on' : ''}" data-vote="${i.id}" data-v="1" aria-pressed="${v.value > 0}" aria-label="Yes, I like it">${icon('up')} Yes</button>
-        <button class="vote main no ${v.value < 0 ? 'on' : ''}" data-vote="${i.id}" data-v="-1" aria-pressed="${v.value < 0}" aria-label="No, not for me">${icon('down')} No</button>
-        <button class="vote star ${v.star ? 'on' : ''}" data-star="${i.id}" aria-pressed="${!!v.star}" aria-label="My one must-do for this stay">${icon('star')}${lbl('Must do')}</button>
-        ${easy ? `<button class="vote" data-say-idea="${i.id}" aria-label="Read aloud">${icon('speak')} Read</button>` : ''}
-        <button class="vote" data-schedule-idea="${i.id}" aria-label="Put in the plan">${icon('plan')}${lbl('Plan')}</button>
-        <button class="vote" data-idea-menu="${i.id}" aria-label="More options">${icon('more')}</button>
-      </div>
-    </article>`;
+  const voters = i.votes.filter(x => x.value || x.star).map(x => `<span class="voter">${face(x.member_id)} ${icon(x.star ? 'star' : x.value < 0 ? 'down' : 'up')}</span>`).join('');
+  sheet(`
+    <h2>${esc(i.title)}</h2>
+    ${item ? `<button class="whenrow" data-item-menu="${item.id}">${icon('plan')}<span class="grow"><b>${fmtDay(item.date)}, ${SLOTS[slotIdx(item.slot)]?.label.toLowerCase()}</b>${item.note ? `<span class="muted">${esc(item.note)}</span>` : ''}</span>${icon('edit')} Edit</button>
+      ${stop?.assumed ? `<p class="muted where-guess">${icon('pin')} ${stop.name ? `Probably at ${esc(stop.name)}.` : 'No place yet.'} <button class="linkbtn" data-item-menu="${item.id}" data-where="1">Set the place</button></p>` : ''}` : ''}
+    ${photoBlock(i)}
+    ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ''}
+    ${tags ? `<div>${tags}</div>` : ''}
+    ${i.hidden && !i.worked && S.ai && !DEMO ? `<p class="muted"><span class="spinner"></span> Looking up details…</p>` : ''}
+    ${i.details ? `<div class="dbox"><b>${food ? 'Recipe' : 'Good to know'}</b>${!food && S.ai && /\d/.test(i.details) ? ' <span class="muted">by AI, check times and prices</span>' : ''}<div class="dtext">${esc(i.details).replace(/\n/g, '<br>')}</div>
+      <button class="lnk quiet" data-say-details="${i.id}">${icon('speak')} Read aloud</button></div>` : ''}
+    ${needsBlock(i)}
+    <div class="links">
+      ${goUrl(i) && !food ? `<a class="lnk" href="${esc(mapsLinkOf(i) || goUrl(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
+      ${parkingUrl(i) ? `<a class="lnk" href="${esc(parkingUrl(i))}" target="_blank" rel="noopener" aria-label="${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}">${icon('nav')} Parking</a>` : ''}
+      ${i.source_url ? `<a class="lnk" href="${esc(i.source_url)}" target="_blank" rel="noopener">${icon('cook')} Recipe: ${esc(siteOf(i.source_url))}</a>` : ''}
+      ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon(food ? 'cook' : 'link')} ${food ? esc(siteOf(i.url)) : 'Website'}</a>` : ''}
+      ${food && !(i.source_url && i.url) ? `<button class="lnk ${i.source_url || i.url ? 'quiet' : ''}" data-recipe="${i.id}">${icon(i.source_url || i.url ? 'add' : 'cook')} ${i.source_url ? 'Own link' : 'Find a recipe'}</button>` : ''}
+      ${komootRoute(i.route_url) ? `<button class="lnk" data-route="${i.id}">${icon('hike')} Komoot route</button>` : isHike(i) ? `<button class="lnk quiet" data-route-add="${i.id}">${icon('add')} Route</button>` : ''}
+      ${S.bring.some(b => b.idea_id === i.id) ? '' : `<button class="lnk quiet" data-needs-edit="${i.id}">${icon('add')} To bring</button>`}
+      ${easy ? `<button class="lnk" data-say-idea="${i.id}">${icon('speak')} Read all</button>` : ''}
+    </div>
+    ${i.hidden ? '' : `<div class="votes"><b>${pts(i.score)}</b>${voters || '<span class="muted">No votes yet</span>'}</div>`}
+    <div class="row tools">
+      ${item ? '' : `<button class="btn small ghost grow" data-schedule-idea="${i.id}">${icon('plan')} Put in plan</button>`}
+      <button class="btn small ghost grow" data-idea-menu="${i.id}">${icon('more')} More</button>
+    </div>
+    ${i.hidden || i.archived ? (item && goUrl(i) ? `<div class="actions"><a class="btn" href="${esc(goUrl(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate</a></div>` : '') : `<div class="actions votebar">
+      ${left > 1 ? `<div class="counter">${left} left to vote on</div>` : ''}
+      <button class="vote main yes ${v.value > 0 ? 'on' : ''}" data-vote="${i.id}" data-v="1" aria-pressed="${v.value > 0}">${icon('up')} Yes</button>
+      <button class="vote main no ${v.value < 0 ? 'on' : ''}" data-vote="${i.id}" data-v="-1" aria-pressed="${v.value < 0}">${icon('down')} No</button>
+      <button class="vote star ${v.star ? 'on' : ''}" data-star="${i.id}" aria-pressed="${!!v.star}" aria-label="My one must-do for this stay">${icon('star')}${easy ? ' Must do' : ''}</button>
+    </div>`}
+  `, el => { el.classList.add('ideasheet'); });
+  sheetBack = null;
+  sheetIdea = { id, opt: { item, voting } };
 }
 
 const routeLink = (i, cls = 'btn small light', label = 'Route') => {
@@ -755,7 +756,7 @@ function needsSheet(ideaId) {
     </div>
     ${needs.filter(b => !b.each && b.assignee_id == null).length > 1 ? `<button class="btn light block" id="n-all" style="margin-bottom:0.4rem">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring everything still open</button>` : ''}
     <label for="n-text">Add items (separate with commas)</label>
-    <div class="row"><input id="n-text" placeholder="e.g. sledges, warm gloves, thermos"><button class="mic" id="n-mic" style="background:var(--snow)" aria-label="Start talking">${icon('mic')}</button></div>
+    <div class="row"><input id="n-text" placeholder="e.g. sledges, warm gloves, thermos"><button class="mic" id="n-mic" style="background:var(--tint)" aria-label="Start talking">${icon('mic')}</button></div>
     <label class="check-row"><input type="checkbox" id="n-mine"> ${paired() ? 'We' : 'I'} bring these</label>
     <div class="actions">
       ${S.ai ? `<button class="btn light" id="n-ai">${icon('sparkle')} Suggest</button>` : ''}
@@ -915,7 +916,7 @@ function fillSheet(date, slot) {
     });
     el.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
       const [k, , , title] = quick[Number(b.dataset.quick)];
-      add({ kind: k === 'skip' ? 'downtime' : k, title });
+      add({ kind: k === 'skip' ? 'downtime' : k, title, plain: true });
     });
     $('[data-custom]', el).onclick = () => scheduleForm({ date, slot, kind: meal ? 'meal' : 'activity', title: '', participants: [] });
   });
@@ -1004,7 +1005,7 @@ function planItem(x) {
   const idea = x.idea_id && S.ideas.find(i => i.id === x.idea_id);
   const kindIc = ITEM_KINDS[x.kind]?.[0] || 'hike';
   const where = idea && goUrl(idea);
-  return `<div class="item ${x.kind}" data-item-menu="${x.id}" role="button" tabindex="0" aria-label="${esc(x.title)}, edit">
+  return `<div class="item ${x.kind}" data-open-item="${x.id}" role="button" tabindex="0" aria-label="${esc(x.title)}, open">
     <div class="t">${icon(kindIc)}<span class="grow">${esc(x.title)}</span></div>
     ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
@@ -1043,14 +1044,15 @@ function bringRow(b, mode) {
     </div>`;
 }
 
+const off = i => i?.archived && !i.hidden; // hidden ones belong to the plan, so they count
 function renderBring(view) {
   const ideaOf = b => b.idea_id && S.ideas.find(i => i.id === b.idea_id);
   const planned = new Set(S.schedule.map(x => x.idea_id).filter(Boolean));
   const group = myGroup();
   const shared = S.bring.filter(b => !b.each);
   const mine = shared.filter(b => b.assignee_id != null && group.includes(b.assignee_id));
-  const open = shared.filter(b => b.assignee_id == null && !ideaOf(b)?.archived);
-  const own = personal().filter(r => !r.ideaIds.length || r.ideaIds.some(id => !S.ideas.find(i => i.id === id)?.archived) || r.ids.some(id => !S.bring.find(b => b.id === id).idea_id));
+  const open = shared.filter(b => b.assignee_id == null && !off(ideaOf(b)));
+  const own = personal().filter(r => !r.ideaIds.length || r.ideaIds.some(id => !off(S.ideas.find(i => i.id === id))) || r.ids.some(id => !S.bring.find(b => b.id === id).idea_id));
   const ownDone = own.filter(r => r.packedBy.includes(S.me)).length;
   const mineDone = mine.filter(b => b.done).length;
   const allDone = shared.filter(b => b.done).length;
@@ -1075,7 +1077,7 @@ function renderBring(view) {
     .sort((a, b) => (S.ideas.find(i => i.id === b)?.score || 0) - (S.ideas.find(i => i.id === a)?.score || 0));
   const groupCard = k => {
     const i = k && S.ideas.find(x => x.id === k);
-    return `<div class="group-head">${i ? `${icon(KIND[i.kind]?.icon || 'hike')} ${esc(i.title)} <span class="count">${pts(i.score)}</span>` : `${icon('bring')} General`}</div>
+    return `<div class="group-head">${i ? `${icon(KIND[i.kind]?.icon || 'hike')} ${esc(i.title)}${i.hidden ? '' : ` <span class="count">${pts(i.score)}</span>`}` : `${icon('bring')} General`}</div>
       <div class="card" style="padding:0.25rem 0.9rem">${groups.get(k).map(b => bringRow({ ...b, idea_id: null, note: k ? null : b.note }, 'open')).join('')}</div>`;
   };
   const openCount = n => `${n} item${n === 1 ? '' : 's'}`;
@@ -1165,7 +1167,7 @@ function renderToday(view) {
     <div class="card" style="padding:0.25rem 0.9rem">
       ${items.map(x => {
         const past = isToday && slotIdx(x.slot) < now;
-        return `<div class="bring-row ${past ? 'done' : ''}" data-item-menu="${x.id}" role="button" tabindex="0">
+        return `<div class="bring-row ${past ? 'done' : ''}" data-open-item="${x.id}" role="button" tabindex="0">
           <span class="kind-badge ${x.kind === 'meal' ? 'food' : ''}" style="width:2.2rem;height:2.2rem">${icon(ITEM_KINDS[x.kind]?.[0] || 'hike')}</span>
           <div class="grow"><div class="t">${esc(x.title)}</div><div class="muted">${SLOTS[slotIdx(x.slot)].label}</div></div>
           ${x === next ? `<span class="tag ok">${current ? 'now' : 'next'}</span>` : ''}
@@ -1221,51 +1223,87 @@ function stayLinkForm(s) {
 function renderMap(view) {
   const days = tripDays();
   const d = ui.day;
-  const items = d ? S.schedule.filter(s => s.date === d && s.idea_id) : [];
+  const stops = d ? dayStops({ ...S, date: d }) : [];
   view.innerHTML = `
     ${days.length ? dayNav(d) : ''}
     <div class="mapwrap">
-      <div id="map" role="application" aria-label="Map of stays and ideas"></div>
-      <button class="mapbtn" data-act="fit" aria-label="Show everything on the map">${icon('fit')}</button>
+      <div id="map" role="application" aria-label="Map of the day"></div>
+      <button class="mapbtn" data-act="fit" aria-label="${ui.mapAll ? 'Show this day' : 'Show everything'}">${icon('fit')}</button>
     </div>
-    ${items.length ? '<p class="muted maphint"><i></i> planned this day</p>' : ''}
+    ${stops.length ? `<div class="ilist stoplist">${stops.map(s => `<button class="irow" data-open-item="${s.item.id}">
+        <span class="num ${s.assumed ? 'guess' : ''}">${s.n}</span>
+        <span class="grow"><b>${esc(s.item.title)}</b><span class="info"><span>${SLOTS[slotIdx(s.item.slot)]?.label} · ${s.name ? `${s.assumed ? 'probably ' : ''}${esc(s.name)}` : 'no place yet'}</span></span></span>${icon('right')}</button>`).join('')}</div>`
+      : days.length ? '<p class="muted" style="text-align:center">Nothing planned this day yet.</p>' : ''}
     <div class="section-title">${icon('home')} Stays</div>
     ${S.stays.map(stayLinks).join('') || '<p class="muted">No stays yet.</p>'}
 `;
-  mountMap(items);
+  mountMap(stops);
 }
 
-function mountMap(items, el = 'map') {
+/** A slightly bent line, so there and back do not lie on top of each other. Points in lat/lng plus the arrow in the middle. */
+function bend(a, b) {
+  const Z = 12, p = map.project([a.lat, a.lng], Z), q = map.project([b.lat, b.lng], Z);
+  const dx = q.x - p.x, dy = q.y - p.y, c = { x: (p.x + q.x) / 2 - dy * 0.16, y: (p.y + q.y) / 2 + dx * 0.16 };
+  const at = t => ({ x: (1 - t) ** 2 * p.x + 2 * t * (1 - t) * c.x + t * t * q.x, y: (1 - t) ** 2 * p.y + 2 * t * (1 - t) * c.y + t * t * q.y });
+  const ll = o => map.unproject([o.x, o.y], Z);
+  const m = at(0.54), n = at(0.56);
+  return { line: Array.from({ length: 25 }, (_, k) => ll(at(k / 24))), mid: ll(m), deg: (Math.atan2(n.y - m.y, n.x - m.x) * 180) / Math.PI };
+}
+
+function mountMap(stops, el = 'map') {
   if (map) { map.remove(); map = null; }
   const demoBounds = [[47.55, 6.45], [48.75, 8.55]];
   map = L.map(el, { zoomControl: false, ...(DEMO ? { minZoom: 7, maxZoom: 13, maxBounds: demoBounds } : {}) }).setView([48.0, 7.5], 8);
   L.tileLayer(DEMO ? 'tiles/{z}/{x}/{y}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: DEMO ? 13 : 18, maxNativeZoom: DEMO ? 11 : 18, minZoom: DEMO ? 7 : 0, bounds: DEMO ? demoBounds : undefined, attribution: '© OpenStreetMap' }).addTo(map);
-  const pin = (html, cls, size = 34) => L.divIcon({ html: `<div class="pin ${cls}">${html}</div>`, className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
-  const spots = [];
+  const { spots, legs } = dayRoute(stops, ui.day && homes(ui.day, S.stays).morning);
+  const today = spots.length > 0;
+  const taken = p => spots.some(s => Math.abs(s.lat - p.lat) < 0.0008 && Math.abs(s.lng - p.lng) < 0.0012);
+  const pin = (html, cls, size) => L.divIcon({ html: `<div class="pin ${cls}">${html}</div>`, className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
+  const all = [];
+  // everything else: small and grey while a day is shown
   for (const s of S.stays) if (s.lat != null) {
-    L.marker([s.lat, s.lng], { icon: pin(icon('home'), 'home'), zIndexOffset: 500, title: s.name }).addTo(map)
+    all.push([s.lat, s.lng]);
+    if (!taken(s)) L.marker([s.lat, s.lng], { icon: pin(icon('home'), today ? 'home off' : 'home', today ? 26 : 34), title: s.name }).addTo(map)
       .bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.address || '')}<br>${s.start_date ? `${fmtDay(s.start_date)} → ${fmtDay(s.end_date)}` : ''}`);
-    spots.push([s.lat, s.lng]);
   }
-  const todayIds = new Set(items.map(x => x.idea_id));
   for (const i of S.ideas) if (i.lat != null && !i.archived) {
-    const hot = todayIds.has(i.id);
-    L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
-      .bindPopup(`<b>${esc(i.title)}</b><br>${pts(i.score)}${hot ? ' · planned this day' : ''}<br><a href="${esc(goUrl(i))}" target="_blank" rel="noopener">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
-    if (hot || !todayIds.size) spots.push([i.lat, i.lng]);
+    all.push([i.lat, i.lng]);
+    if (!taken(i)) L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), today ? 'off' : '', today ? 24 : 34), title: i.title }).addTo(map)
+      .bindPopup(`<b>${esc(i.title)}</b><br>${pts(i.score)}${today ? ', not on this day' : ''}<br><a href="${esc(goUrl(i))}" target="_blank" rel="noopener">Directions</a>`);
   }
-  const fit = () => spots.length && map.fitBounds(spots, { padding: [40, 40], maxZoom: 13 });
-  // a redraw keeps the part of the map you were looking at
-  if (ui.mapView?.day === ui.day) map.setView(ui.mapView.at, ui.mapView.zoom, { animate: false }); else fit();
-  map.on('moveend', () => { if (map) ui.mapView = { day: ui.day, at: map.getCenter(), zoom: map.getZoom() }; });
-  ui.fitMap = fit;
+  // the day: numbered spots and arrows to the next one
+  for (const { from, to } of legs) {
+    const { line, mid, deg } = bend(from, to);
+    L.polyline(line, { color: '#fff', weight: 8, opacity: 0.9, interactive: false }).addTo(map);
+    L.polyline(line, { color: '#2a52c6', weight: 4, interactive: false }).addTo(map);
+    L.marker(mid, { interactive: false, keyboard: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<svg class="arrowhead" viewBox="0 0 26 26" style="transform:rotate(${deg.toFixed(0)}deg)"><path d="M6 4 22 13 6 22 10 13Z"/></svg>` }) }).addTo(map);
+  }
+  for (const s of spots) {
+    const ns = numbers(s.stops.map(x => x.n));
+    L.marker([s.lat, s.lng], { zIndexOffset: 600, title: s.name, icon: L.divIcon({ className: 'stopwrap', iconSize: null, html: `<div class="stop ${s.home ? 'home' : ''} ${s.assumed && !s.home ? 'guess' : ''}">${s.home ? icon('home') : ''}${ns ? `<b>${ns}</b>` : ''}</div>` }) }).addTo(map)
+      .bindPopup(`<b>${esc(s.name)}</b><br>${s.stops.length ? '' : 'You start here'}${s.stops.map(x => `${x.n}. ${esc(x.item.title)}`).join('<br>')}<br><a href="${esc((s.stops.find(x => !x.assumed && x.idea && goUrl(x.idea)) && goUrl(s.stops.find(x => !x.assumed && x.idea && goUrl(x.idea)).idea)) || navUrl(s.lat, s.lng))}" target="_blank" rel="noopener">Directions</a>`);
+  }
+  const show = (l, anim = false) => {
+    if (l.length === 1) map.setView(l[0], 13, { animate: anim });
+    else if (l.length) map.fitBounds(l, { padding: [48, 48], maxZoom: 14, animate: anim });
+  };
+  const dayView = () => [...spots.map(s => [s.lat, s.lng]), ...legs.flatMap(l => bend(l.from, l.to).line)];
+  // a redraw keeps the part of the map you were looking at, unless the day looks different now
+  const sig = `${ui.day} ${spots.map(s => `${s.lat},${s.lng}`).join(' ')}`;
+  if (ui.mapView?.sig === sig) map.setView(ui.mapView.at, ui.mapView.zoom, { animate: false });
+  else { ui.mapAll = false; show(today ? dayView() : all); }
+  map.on('moveend', () => { if (map) ui.mapView = { sig, at: map.getCenter(), zoom: map.getZoom() }; });
+  ui.fitMap = () => { ui.mapAll = !ui.mapAll && today; show(ui.mapAll || !today ? [...all, ...dayView()] : dayView(), true); };
   setTimeout(() => map?.invalidateSize(), 50);
 }
 
 // ---------- sheets ----------
 let sheetDirty = false; // something typed that is not saved yet
 let closeSheet = null; // closes the open sheet
+let sheetIdea = null; // the idea shown in the open sheet, redrawn when something changes
+let sheetBack = null; // idea to return to when the current form closes
+let comingFrom = null;
 let cancelAsk = null; // answers an open yes/no question with no
 function sheet(html, onMount) {
   const root = $('#sheet-root');
@@ -1274,8 +1312,11 @@ function sheet(html, onMount) {
   root.innerHTML = `<div class="backdrop ${before ? 'still' : ''}"><div class="sheet" role="dialog" aria-modal="true">
     <div class="sheethead"><div class="grab"></div><button class="sheet-x" aria-label="Close">${icon('x')}</button></div>${html}</div></div>`;
   const el = $('.sheet', root);
-  sheetDirty = false;
+  sheetDirty = false; sheetIdea = null;
+  if (comingFrom) { sheetBack = comingFrom; comingFrom = null; } else if (!before) sheetBack = null;
   const close = closeSheet = () => {
+    if (sheetBack) { const b = sheetBack; sheetBack = null; pendingRender = true; return ideaSheet(b.id, b.opt); }
+    sheetIdea = null;
     root.innerHTML = ''; closeSheet = null; sheetDirty = false;
     if (rec) rec.stop();
     window.speechSynthesis?.cancel();
@@ -1433,7 +1474,7 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
   const needCount = (draft.id ? S.bring.filter(b => b.idea_id === draft.id) : draft.needs || []).length;
   sheet(`
     <h2>${title}</h2>
-    ${sim.length ? `<div class="card" style="background:var(--ember-soft);border:0;padding:0.7rem">
+    ${sim.length ? `<div class="card" style="background:var(--accent-soft);border:0;padding:0.7rem">
       Looks similar to ${sim.map(s => `<b>${esc(s.title)}</b>`).join(', ')}.
       <div class="row wrap" style="margin-top:0.4rem">${sim.slice(0, 2).map(s => `<button class="btn small" data-upvote="${s.id}">${icon('up')} Vote “${esc(s.title)}” instead</button>`).join('')}</div>
     </div>` : ''}
@@ -1511,7 +1552,7 @@ function reviewIdeas(drafts) {
         ${d.source_url ? `<a class="lnk" href="${esc(d.source_url)}" target="_blank" rel="noopener">${icon('cook')} Recipe: ${esc(siteOf(d.source_url))}</a>` : ''}
         ${d.details ? `<details class="idetails"><summary>${icon(d.kind === 'food' ? 'cook' : 'list')} ${d.kind === 'food' ? 'Recipe' : 'Details'}</summary><div class="dtext">${esc(d.details).replace(/\n/g, '<br>')}</div></details>` : ''}
         ${d.needs?.length ? `<p style="font-size:1rem;margin:0.5rem 0 0"><b>${d.kind === 'food' ? 'Ingredients' : 'What we need'}:</b> ${d.needs.map(n => esc(n.qty ? `${n.item} (${n.qty})` : n.item)).join(', ')}</p>` : ''}
-        ${sim.length ? `<p class="card" style="background:var(--ember-soft);border:0;font-size:1rem">Already there: <b>${esc(sim[0].title)}</b></p>` : ''}
+        ${sim.length ? `<p class="card" style="background:var(--accent-soft);border:0;font-size:1rem">Already there: <b>${esc(sim[0].title)}</b></p>` : ''}
         <div class="actions" style="flex-direction:column">
           ${sim.length ? `<button class="btn ember block" id="r-vote">${icon('up')} Vote for “${esc(sim[0].title)}”</button>` : `<button class="btn ember block" id="r-post">${icon('check')} Post it</button>`}
           <button class="btn light block" id="r-say">${icon('speak')} Read aloud</button>
@@ -1535,8 +1576,11 @@ function reviewIdeas(drafts) {
   show();
 }
 
-function scheduleForm(x) {
+function scheduleForm(x, toWhere = false) {
   const isNew = !x.id;
+  const card = S.ideas.find(i => i.id === x.idea_id);
+  const where0 = card ? card.maps_url || card.place || '' : '';
+  const guess = x.id && dayStops({ ...S, date: x.date }).find(s => s.item.id === x.id && s.assumed)?.name;
   const ideasList = S.ideas.filter(i => !i.archived);
   sheet(`
     <h2>${isNew ? 'Add to plan' : 'Edit plan item'}</h2>
@@ -1547,9 +1591,9 @@ function scheduleForm(x) {
     <label for="s-kind">Type</label><select id="s-kind">${opts(Object.entries(ITEM_KINDS).map(([k, [, l]]) => [k, l]), x.kind)}</select>
     ${isNew ? `<label for="s-idea">From an idea (optional)</label><select id="s-idea">${opts([['', '–'], ...ideasList.map(i => [i.id, `${i.title} (${pts(i.score)})`])], x.idea_id)}</select>` : ''}
     <label for="s-title">Title</label><input id="s-title" value="${esc(x.title)}" placeholder="e.g. Raclette night, Nap & board games">
+    <div id="s-where-wrap"><label for="s-where">Where (name or Google Maps link)</label><input id="s-where" value="${esc(where0)}" placeholder="${esc(guess ? `probably ${guess}` : 'same place as before')}"></div>
     <label for="s-note">Note</label><input id="s-note" value="${esc(x.note)}" placeholder="meet 10:00 at the car">
     <div id="s-cook-wrap"><label for="s-cook">Who cooks</label><select id="s-cook">${memberOpts(x.cook_id, '–')}</select></div>
-    ${x.id && S.ideas.some(i => i.id === x.idea_id) ? `<button class="btn light block" id="s-needs" style="margin-top:0.75rem">${icon('list')} Things to bring</button>` : ''}
 
     ${!isNew && x.kind === 'meal' && S.ai ? `<button class="btn light block" id="s-shop" style="margin-top:0.75rem">${icon('cart')} Shopping list for this meal</button>` : ''}
     <div class="actions">
@@ -1563,9 +1607,9 @@ function scheduleForm(x) {
     const ideaSel = $('#s-idea', el);
     if (ideaSel) ideaSel.onchange = () => {
       const i = S.ideas.find(y => y.id === Number(ideaSel.value));
+      $('#s-where-wrap', el).hidden = !!i; // an idea brings its own place
       if (i) { $('#s-title', el).value = i.title; kindSel.value = i.kind === 'activity' ? 'activity' : 'meal'; syncKind(); }
     };
-    $('#s-needs', el)?.addEventListener('click', () => needsSheet(x.idea_id));
     $('#s-save', el).onclick = async () => {
       const body = {
         date: $('#s-date', el).value, slot: $('#s-slot', el).value, kind: kindSel.value,
@@ -1574,13 +1618,18 @@ function scheduleForm(x) {
       };
       if (ideaSel) body.idea_id = ideaSel.value ? Number(ideaSel.value) : null;
       if (!body.title) return toast('Give it a title', true);
-      await act(() => isNew ? api('POST', '/api/schedule', body) : api('PATCH', `/api/schedule/${x.id}`, body), 'Planned');
+      const where = $('#s-where', el).value.trim();
+      if (where !== where0 && !(isNew && body.idea_id)) body.where = where;
+      const r = await act(() => isNew ? api('POST', '/api/schedule', body) : api('PATCH', `/api/schedule/${x.id}`, body), 'Planned');
+      if (r?.unplaced) toast('Saved, but not found on the map. Paste its Google Maps link instead', true);
+      else if (r?.approx) toast('The map only knows the town. Paste the Google Maps link for the exact spot', true);
       ui.day = body.date;
       close();
     };
+    if (toWhere) setTimeout(() => $('#s-where', el).focus(), 50);
     $('#s-del', el)?.addEventListener('click', async () => {
       if (!(await ask(`Remove “${x.title}” from the plan?`, 'Remove'))) return;
-      await act(() => api('DELETE', `/api/schedule/${x.id}`), 'Removed'); close();
+      await act(() => api('DELETE', `/api/schedule/${x.id}`), 'Removed'); sheetBack = null; close();
     });
     $('#s-shop', el)?.addEventListener('click', async e => {
       const b = e.currentTarget;
@@ -1629,7 +1678,7 @@ function bringAddSheet() {
     <div class="row" style="align-items:flex-start">
       <label for="b-text" class="sr">Items</label>
       <textarea id="b-text" class="grow" rows="3" placeholder="e.g. “Sarah brings wine and chocolate, Max the snow chains”"></textarea>
-      <button class="mic" id="b-mic" style="background:var(--snow)" aria-label="Start talking">${icon('mic')}</button>
+      <button class="mic" id="b-mic" style="background:var(--tint)" aria-label="Start talking">${icon('mic')}</button>
     </div>
     <div class="actions">
       ${S.ai ? `<button class="btn ember" id="b-ai">${icon('sparkle')} Sort it out</button>` : ''}
@@ -2045,7 +2094,7 @@ function assistant() {
   sheet(`
     <h2>${icon('mic')} Voice assistant</h2>
     <p class="say" id="v-say" aria-live="polite">${esc(screenSummary())}</p>
-    <button class="btn block mic-wide" id="v-mic" style="background:var(--forest);color:#fff;border:0">${icon('mic')} Tap and speak</button>
+    <button class="btn block mic-wide" id="v-mic" style="background:var(--brand);color:#fff;border:0">${icon('mic')} Tap and speak</button>
     <label for="v-text" class="sr">Command</label>
     <div class="row" style="margin-top:0.6rem"><input id="v-text" placeholder="…or type a command"><button class="btn" id="v-go" aria-label="Do it">${icon('right')}</button></div>
     <div id="v-out"></div>
@@ -2093,19 +2142,22 @@ function assistant() {
 
 // ---------- events ----------
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button, [data-bedit], [data-item-menu]');
-  if (!t || t.closest('#sheet-root') || e.target.closest('a')) return; // links inside a row just open
+  const t = e.target.closest('button, [data-bedit], [data-open-item]');
+  const inIdea = !!t?.closest('.ideasheet');
+  if (!t || (t.closest('#sheet-root') && !inIdea) || e.target.closest('a')) return; // links inside a row just open
   const d = t.dataset;
+  // a form opened from an idea comes back to that idea
+  comingFrom = inIdea && sheetIdea; setTimeout(() => { comingFrom = null; });
+  if (d.openIdea) return ideaSheet(Number(d.openIdea));
+  if (d.openItem) {
+    const x = S.schedule.find(y => y.id === Number(d.openItem));
+    return S.ideas.some(i => i.id === x.idea_id) ? ideaSheet(x.idea_id, { item: x }) : scheduleForm(x);
+  }
+  if (d.stayf) { ui.stayFilter = d.stayf; return render(); }
 
   if (d.tab) return goTab(d.tab);
-  if (d.kind) { ui.kindFilter = d.kind; return render(); }
   if (d.day) { ui.day = d.day; render(); if (isEasy()) speak(fmtDay(d.day, true)); return; }
 
-  if (d.voted) {
-    const id = Number(d.voted);
-    if (!ui.openVoted.delete(id)) ui.openVoted.add(id);
-    return render();
-  }
   if (d.vote) {
     const i = S.ideas.find(x => x.id === Number(d.vote));
     const old = myVote(i).value;
@@ -2116,7 +2168,10 @@ document.addEventListener('click', async e => {
       x.score += value - mine.value;
       mine.value = value;
     }, () => api('POST', `/api/ideas/${i.id}/vote`, { value }), value ? `${value > 0 ? 'Yes' : 'No'}: ${i.title}` : 'Vote removed', value === old ? null : () => vote(old));
-    return vote(old === Number(d.v) ? 0 : Number(d.v));
+    const value = old === Number(d.v) ? 0 : Number(d.v);
+    const next = inIdea && sheetIdea?.opt.voting && value && waiting().find(x => x.id !== i.id);
+    if (inIdea && value) { if (next) sheetIdea = { id: next.id, opt: { voting: true } }; else { sheetBack = null; closeSheet(); } }
+    return vote(value);
   }
   if (d.star) return act(() => api('POST', `/api/ideas/${d.star}/star`), 'Your must-do for this stay');
   if (d.sayIdea) {
@@ -2147,12 +2202,14 @@ document.addEventListener('click', async e => {
       { label: `${icon('edit')} Edit`, run: () => ideaForm(i, { title: 'Edit idea', saveLabel: 'Save' }), keep: true },
       ...(hasPhoto(i) ? [{ label: `${icon('x')} Remove photo`, run: () => act(() => api('PATCH', `/api/ideas/${i.id}`, { image_url: '' }), 'Photo removed') }]
         : S.ai && !DEMO ? [{ label: `${icon('sparkle')} Find a photo`, run: () => act(() => api('POST', `/api/ideas/${i.id}/photo`), 'Looking for one') }] : []),
+      ...(i.hidden ? [{ label: `${icon('up')} Let everyone vote on it`, run: () => act(() => api('POST', `/api/ideas/${i.id}/show`), 'It is on the Ideas page now') }] : [
       { label: `${icon('archive')} ${i.archived ? 'Bring back' : 'Archive (not this time)'}`, run: () => act(() => api('POST', `/api/ideas/${i.id}/archive`, { archived: !i.archived })) },
       { label: `${icon('trash')} Delete`, cls: 'danger', run: async () => (await ask('Delete this idea for everyone?')) && act(() => api('DELETE', `/api/ideas/${i.id}`), 'Deleted') },
+      ]),
     ]);
   }
   if (d.fill) return fillSheet(ui.day, d.fill);
-  if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)));
+  if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)), !!d.where);
   if (d.bdone) {
     const b = S.bring.find(x => x.id === Number(d.bdone));
     const done = b.done ? 0 : 1;
@@ -2191,6 +2248,7 @@ document.addEventListener('click', async e => {
 
   switch (d.act) {
     case 'settings': return settingsSheet();
+    case 'vote-start': return ideaSheet(waiting()[0].id, { voting: true });
     case 'archived': ui.showArchived = !ui.showArchived; return render();
     case 'tip-next': ui.tipIdx = (ui.tipIdx || 0) + 1; if (ui.tipIdx >= planTipsLocal().filter(x => !dismissed().has(x.id)).length) ui.tipIdx = 0; return render();
     case 'tip-off': { const off = dismissed(); off.add(ui.tipNow.id); ls.set('tips-off', JSON.stringify([...off].slice(-200))); return render(); }

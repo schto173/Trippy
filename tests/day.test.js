@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { dayStops, dayRoute, numbers } from '../public/day.js';
+import { openDb } from '../db.js';
+import { workOutQueue } from '../workout.js';
+
+const A = { id: 1, name: 'Black Forest', lat: 47.9, lng: 8.1, start_date: '2026-12-28', end_date: '2026-12-31' };
+const B = { id: 2, name: 'Vosges', lat: 48.07, lng: 6.88, start_date: '2026-12-31', end_date: '2027-01-04' };
+const falls = { id: 5, kind: 'activity', title: 'Falls', place: 'Triberg', lat: 48.13, lng: 8.23 };
+const x = (id, slot, title, o = {}) => ({ id, date: '2026-12-29', slot, title, kind: 'activity', ...o });
+const names = s => s.map(q => `${q.n} ${q.name}${q.assumed ? '?' : ''}`);
+
+test('unsaid places: eating in and chilling at the stay, the rest where we just were', () => {
+  const stops = dayStops({ date: '2026-12-29', stays: [A, B], ideas: [falls], schedule: [
+    x(6, 'evening', 'Board games', { kind: 'downtime' }), x(1, 'breakfast', 'Breakfast', { kind: 'meal' }), x(2, 'morning', 'Falls', { idea_id: 5 }),
+    x(3, 'lunch', 'Picnic', { kind: 'meal' }), x(4, 'afternoon', 'Souvenir shops'), x(5, 'dinner', 'Cook: pasta', { kind: 'meal' })] });
+  assert.deepEqual(names(stops), ['1 Black Forest?', '2 Triberg', '3 Triberg?', '4 Triberg?', '5 Black Forest?', '6 Black Forest?']);
+  const r = dayRoute(stops);
+  assert.deepEqual(r.spots.map(s => numbers(s.stops.map(q => q.n))), ['1, 5, 6', '2–4']);
+  assert.deepEqual(r.legs.map(l => [l.from.name, l.to.name]), [['Black Forest', 'Triberg'], ['Triberg', 'Black Forest']]);
+});
+test('moving day: old stay in the morning, new stay from the drive on; skipped meals are no stop', () => {
+  const d = o => ({ date: '2026-12-31', ...o });
+  const stops = dayStops({ date: '2026-12-31', stays: [A, B], ideas: [], schedule: [
+    x(1, 'breakfast', 'Breakfast', d({ kind: 'meal' })), x(2, 'lunch', 'No lunch (brunch)', d({ kind: 'downtime' })), x(3, 'afternoon', 'Drive over', d({ kind: 'travel' })), x(4, 'dinner', 'Cook: raclette', d({ kind: 'meal' }))] });
+  assert.deepEqual(names(stops), ['1 Black Forest?', '2 Vosges?', '3 Vosges?']);
+});
+test('typed entries get a hidden card that follows them', () => {
+  const db = openDb(), me = db.join('Ann').id;
+  const id = db.addSchedule(me, { date: '2026-12-29', slot: 'dinner', title: 'Cook: Chili', kind: 'meal' });
+  const card = () => db.cardOf(id);
+  assert.deepEqual([card().title, card().kind, card().hidden, card().archived], ['Chili', 'food', 1, 1]);
+  db.setWorked(card().id, 'Chili', { details: 'Stir', needs: [{ item: 'Beans' }] });
+  assert.equal(db.state().bring.length, 1);
+  db.updateSchedule(id, { slot: 'lunch' });
+  assert.equal(card().details, 'Stir');
+  db.updateSchedule(id, { title: 'Museum', kind: 'activity' });
+  assert.deepEqual([card().title, card().details, card().worked, db.state().bring.length], ['Museum', null, 0, 0]);
+  db.deleteSchedule(id);
+  assert.deepEqual([db.state().ideas.length, db.state().schedule.length], [0, 0]);
+  db.addSchedule(me, { date: '2026-12-29', slot: 'lunch', title: 'No lunch (brunch)' });
+  assert.equal(db.state().ideas.length, 0);
+});
+test('deleting a planned idea keeps its place in the plan', () => {
+  const db = openDb(), me = db.join('Ann').id;
+  const i = db.addIdea(me, { title: 'Falls', place: 'Triberg', lat: 48, lng: 8 });
+  const s = db.addSchedule(me, { date: '2026-12-29', slot: 'morning', title: 'Falls', idea_id: i });
+  db.deleteIdea(i);
+  assert.deepEqual([db.cardOf(s).place, db.cardOf(s).hidden], ['Triberg', 1]);
+});
+test('the queue works entries out once and respects a typed place', async () => {
+  const db = openDb(), me = db.join('Ann').id;
+  const a = db.addSchedule(me, { date: '2026-12-29', slot: 'morning', title: 'Pool' });
+  const b = db.addSchedule(me, { date: '2026-12-29', slot: 'evening', title: 'Chill', plain: true });
+  db.updateIdea(db.cardOf(a).id, { place: 'My pool', lat: 1, lng: 2 });
+  const seen = [];
+  const run = workOutQueue(db, () => {}, async ({ idea }) => { seen.push(idea.title); return { details: 'Swim', place: 'Other', lat: 9, lng: 9 }; });
+  await run(); await run();
+  assert.deepEqual(seen, ['Pool']);
+  assert.deepEqual([db.cardOf(a).details, db.cardOf(a).place, db.cardOf(a).lat, db.cardOf(b).details], ['Swim', 'My pool', 1, null]);
+});
+
+test('a day with one outing still starts at the stay', () => {
+  const r = dayRoute(dayStops({ date: '2026-12-29', stays: [A], ideas: [falls], schedule: [x(1, 'morning', 'Falls', { idea_id: 5 })] }), A);
+  assert.deepEqual([r.spots.map(s => numbers(s.stops.map(q => q.n))), r.legs.length], [['', '1'], 1]);
+  assert.deepEqual(dayRoute([], A).spots, []);
+});

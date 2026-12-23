@@ -44,7 +44,7 @@ export async function groundRecipe({ title, dish, ctx = '', people = 4 }) {
 
 Rewrite the recipe on this page for ${people} people, in English. Stay with THIS recipe: same ingredients and method, only convert the amounts: g and ml instead of cups and ounces, keep tsp and tbsp, round to amounts people use (650 g, not 640 g). Reply with JSON only:
 {"fits": true if the page really is a recipe for "${title}", else false,
-"details":"Serves ${people} · about N min, then 4-7 numbered short steps, lines separated by \\n",
+"details":"first line exactly like: Serves ${people} · about 40 min. After it 4-7 short numbered steps, one per line, separated by \\n",
 "duration":"cooking time",
 "needs":[{"item":"name","qty":"amount for ${people} people","category":"food"}]}
 needs = every ingredient (max 15) except salt, pepper, oil and water; item = plain shopping name, max 4 words, no brackets; how to cut it belongs in the steps.`, page.text.slice(0, 5000), { timeoutMs: 60000 });

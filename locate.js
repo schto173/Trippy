@@ -65,8 +65,8 @@ export async function readMapsLink(link) {
   let url = link;
   for (let hop = 0; hop < 6 && url; hop++) {
     const pin = parseCoordsFromUrl(url);
-    if (pin) return { pin };
     const u = new URL(url);
+    if (pin) return { pin, name: decodeURIComponent(u.pathname.match(/\/maps\/place\/([^/@]+)/)?.[1]?.replace(/\+/g, ' ') || '') || undefined };
     if (u.hostname.startsWith('consent.')) { url = u.searchParams.get('continue'); continue; }
     const name = u.pathname.match(/\/maps\/place\/([^/]+)/)?.[1]?.replace(/\+/g, ' ') || u.searchParams.get('q') || u.searchParams.get('query') || u.searchParams.get('destination');
     if (name) return { name: decodeURIComponent(name) };
@@ -84,9 +84,9 @@ export async function readMapsLink(link) {
 export async function locate({ place, maps_url }, stays = []) {
   if (maps_url && isMapsLink(maps_url)) {
     const { pin, name } = await readMapsLink(maps_url);
-    if (pin) return { ...pin, label: 'Google Maps link' };
+    if (pin) return { ...pin, name, label: 'Google Maps link' };
     const g = name && await geocode(name, stays);
-    if (g) return g;
+    if (g) return { ...g, name };
   }
   return geocode(place, stays);
 }

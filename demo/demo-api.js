@@ -1,7 +1,7 @@
 // In-browser fake backend for the design preview. Mirrors server.js routes with sample data
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
-  const KEY = 'trip-demo-v99';
+  const KEY = 'trip-demo-v100';
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -60,7 +60,16 @@
     bring('Snowshoes (or rent there)', '4 pairs', 'gear', null, 0, null, g); bring('Gaiters', null, 'gear', null, 0, null, g); bring('Board games', null, 'gear', 4, 1);
     bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1);
     bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3); bring('Coffee & tea', null, 'food', null); bring('Bluetooth speaker', null, 'gear', 1, 1);
+    ensureCards(st);
     return st;
+  }
+  // like the real server: every plan entry has an idea behind it, typed ones a hidden one
+  function ensureCards(st) {
+    for (const x of st.schedule) if (!st.ideas.some(i => i.id === x.idea_id) && !/^no (breakfast|lunch)/i.test(x.title)) {
+      const id = ++st.seq;
+      st.ideas.push({ id, title: x.title.replace(/^cook\s*:\s*/i, ''), kind: x.kind !== 'meal' ? 'activity' : /^cook/i.test(x.title) ? 'food' : 'restaurant', dogs: 'unknown', weather: 'any', created_by: 1, hidden: 1, archived: 1, worked: 1 });
+      x.idea_id = id;
+    }
   }
 
   let st;
@@ -72,6 +81,12 @@
   const clean = o => { const r = {}; for (const [k, v] of Object.entries(o || {})) r[k] = v === '' ? null : v; return r; };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const geo = q => { const k = Object.keys(P).find(n => String(q || '').toLowerCase().includes(n)); return k ? { lat: P[k][0], lng: P[k][1] } : null; };
+
+  function where(id, text) {
+    if (text === undefined) return;
+    const i = find(st.ideas, find(st.schedule, id).idea_id), g = geo(text);
+    Object.assign(i, { place: text || null, lat: g?.lat ?? null, lng: g?.lng ?? null });
+  }
 
   function state() {
     const ideas = st.ideas.map(i => {
@@ -342,8 +357,9 @@
       if (!had) { const v = st.votes.find(x => x.idea_id === id && x.member_id === 1); v ? v.star = 1 : st.votes.push({ idea_id: id, member_id: 1, value: 0, star: 1 }); }
     }],
     ['POST', /^\/api\/ideas\/(\d+)\/archive$/, (b, id) => { find(st.ideas, id).archived = b.archived === false ? 0 : 1; }],
-    ['POST', /^\/api\/schedule$/, (b) => { if (!b.title) throw err('title required'); const id = ++st.seq; st.schedule.push({ id, idea_id: null, note: null, cook_id: null, participants: [], ...clean(b) }); return { id }; }],
-    ['PATCH', /^\/api\/schedule\/(\d+)$/, (b, id) => { Object.assign(find(st.schedule, id), clean(b)); }],
+    ['POST', /^\/api\/schedule$/, (b) => { if (!b.title) throw err('title required'); const id = ++st.seq; st.schedule.push({ id, idea_id: null, note: null, cook_id: null, participants: [], ...clean(b) }); ensureCards(st); where(id, b.where); return { id }; }],
+    ['PATCH', /^\/api\/schedule\/(\d+)$/, (b, id) => { Object.assign(find(st.schedule, id), clean(b)); where(id, b.where); }],
+    ['POST', /^\/api\/ideas\/(\d+)\/show$/, (b, id) => { Object.assign(find(st.ideas, id), { hidden: 0, archived: 0 }); }],
     ['DELETE', /^\/api\/schedule\/(\d+)$/, (b, id) => { st.schedule = st.schedule.filter(x => x.id !== id); }],
     ['POST', /^\/api\/bring$/, (b) => ({ ids: (Array.isArray(b.items) ? b.items : [b]).map(i => { const id = ++st.seq; st.bring.push({ id, qty: null, category: 'other', assignee_id: null, done: 0, note: null, idea_id: null, ...clean(i), done: i.done ? 1 : 0 }); return id; }) })],
     ['POST', /^\/api\/bring\/(\d+)\/claim$/, (b, id) => {

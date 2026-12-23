@@ -1,3 +1,5 @@
+import { workOutQueue } from './workout.js';
+import { isMapsLink } from './public/places.js';
 import { groundRecipe } from './recipes.js';
 import { geocode, locate, repairPins } from './locate.js';
 import { describeLink } from './staylinks.js';
@@ -58,7 +60,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   };
   const findPhotos = photos ? photoQueue(db, () => notify()) : () => {};
   const findStarts = routes ? startQueue(db, () => notify()) : () => {};
-  const background = () => { findStarts(); findPhotos(); };
+  const fillCards = routes ? workOutQueue(db, () => { ping(); }) : () => {};
+  const background = () => { findStarts(); findPhotos(); fillCards(); };
   background(); // whatever is still missing
   const repair = () => repairPins(db).then(n => { if (n) { console.log(`map: corrected ${n} pins`); notify(); } })
     .catch(() => setTimeout(repair, 10 * 60_000).unref()); // search down: later, nothing is lost
@@ -189,8 +192,22 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.post('/api/ideas/:id/archive', wrap(req => { db.archiveIdea(id(req), req.body.archived !== false); }));
 
   // Schedule
-  app.post('/api/schedule', wrap(req => ({ id: db.addSchedule(req.me.id, req.body) })));
-  app.patch('/api/schedule/:id', wrap(req => { db.updateSchedule(id(req), req.body); }));
+  /** "Where" of a plan entry: a name or a Google Maps link, kept on the idea behind it. */
+  const setPlace = async (itemId, where) => {
+    if (where === undefined) return {};
+    const card = db.cardOf(itemId), text = String(where || '').trim().slice(0, 2000);
+    if (!card) return {};
+    const link = isMapsLink(text) ? text : null;
+    if (!text) { db.updateIdea(card.id, { place: '', maps_url: '' }); db.setPin(card.id, null); return {}; }
+    if (text === card.place || text === card.maps_url) return {};
+    const g = await locate({ place: link ? null : text, maps_url: link }, db.state().stays).catch(() => null);
+    db.updateIdea(card.id, link ? { maps_url: link, place: g?.name || '' } : { place: text, maps_url: '' });
+    db.setPin(card.id, g);
+    return g ? { approx: !!g.approx } : { unplaced: true };
+  };
+  app.post('/api/schedule', wrap(async req => { const n = db.addSchedule(req.me.id, req.body); return { id: n, ...(await setPlace(n, req.body.where)) }; }));
+  app.patch('/api/schedule/:id', wrap(async req => { db.updateSchedule(id(req), req.body); return setPlace(id(req), req.body.where); }));
+  app.post('/api/ideas/:id/show', wrap(req => { db.showIdea(id(req)); }));
   app.delete('/api/schedule/:id', wrap(req => { db.deleteSchedule(id(req)); }));
 
   // Bring list

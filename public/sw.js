@@ -1,6 +1,6 @@
 // App shell cache: stale-while-revalidate for static files, never caches /api.
-const CACHE = 'trip-v32';
-const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/group.js', '/rejoin.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png',
+const CACHE = 'trip-v33';
+const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/day.js', '/group.js', '/rejoin.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png',
   '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 
 self.addEventListener('install', e => {

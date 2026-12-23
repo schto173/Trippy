@@ -52,6 +52,13 @@ const sortLinks = d => {
   return d;
 };
 
+/** "Cook: Raclette" is food, "Eat out" a restaurant; everything typed into the plan gets a card like that behind it. */
+const cardFor = x => ({
+  title: String(x.title).replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '') || x.title,
+  kind: x.kind !== 'meal' ? 'activity' : /^(cook|kochen|cuisiner)\b/i.test(x.title) ? 'food' : 'restaurant',
+});
+const isGap = x => /^no (breakfast|lunch)\b/i.test(x.title || '');
+
 const pick = (obj, fields) => {
   const out = {};
   for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f] === '' ? null : obj[f];
@@ -96,6 +103,7 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
+  for (const col of ['hidden', 'worked']) if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} INTEGER DEFAULT 0`);
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
     // fresh install: empty trip, the first person who joins gets the setup (AI onboarding or by hand)
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('trip_name', 'Our trip');
@@ -223,7 +231,25 @@ export function openDb(path = ':memory:') {
         Object.assign(changes, { parking: null, parking_lat: null, parking_lng: null, parking_auto: null });
       }
       update('ideas', id, changes);
+      if (old.hidden && changes.title && changes.title !== old.title) {
+        db.prepare("UPDATE schedule SET title = CASE WHEN title LIKE 'Cook: %' THEN 'Cook: ' || ? ELSE ? END WHERE idea_id = ?").run(changes.title, changes.title, id);
+      }
     },
+    /** What the AI found out about a plan entry. Never over something the group typed. */
+    setWorked(id, title, found = {}) {
+      const i = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
+      if (!i || i.title !== title) return; // gone or renamed meanwhile
+      const set = { worked: 1 };
+      for (const k of ['description', 'details', 'duration', 'cost', 'source_url']) if (found[k] && !i[k]) set[k] = found[k];
+      if (found.kind && i.hidden) set.kind = found.kind;
+      if (found.lat != null && i.lat == null && !i.place) Object.assign(set, { place: found.place, lat: found.lat, lng: found.lng });
+      update('ideas', id, set);
+      if (!db.prepare('SELECT 1 FROM bring WHERE idea_id = ?').get(id)) {
+        for (const n of found.needs || []) insert('bring', { ...pick(n, ['item', 'qty', 'category', 'each']), idea_id: id, created_by: i.created_by });
+      }
+    },
+    /** Offer a plan entry to everyone as a normal idea. */
+    showIdea: id => db.prepare('UPDATE ideas SET hidden = 0, archived = 0 WHERE id = ?').run(id),
     /** Start or car park of a route. The exact pin is what we navigate to. */
     setStart(id, routeUrl, start) {
       const old = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
@@ -242,6 +268,12 @@ export function openDb(path = ':memory:') {
     setPhoto: (id, p) => update('ideas', id, { image_url: p?.url || 'none', image_page: p?.page || null, image_credit: p?.credit || null }),
     archiveIdea: (id, archived = true) => db.prepare('UPDATE ideas SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id),
     deleteIdea(id) {
+      if (db.prepare('SELECT 1 FROM schedule WHERE idea_id = ?').get(id)) {
+        // still planned: it only leaves the ideas, the plan keeps its details and place
+        db.prepare('DELETE FROM votes WHERE idea_id = ?').run(id);
+        db.prepare('UPDATE ideas SET hidden = 1, archived = 1, worked = 1 WHERE id = ?').run(id);
+        return;
+      }
       db.prepare('DELETE FROM votes WHERE idea_id = ?').run(id);
       // unclaimed needs go with the idea; claimed ones stay as general items
       db.prepare('DELETE FROM bring WHERE idea_id = ? AND assignee_id IS NULL').run(id);
@@ -271,10 +303,37 @@ export function openDb(path = ':memory:') {
     addSchedule: (memberId, data) => {
       const d = pick(data, SCHED_FIELDS);
       if (!d.date || !d.slot || !d.title) throw new Error('date, slot and title required');
-      return insert('schedule', { ...d, created_by: memberId });
+      const id = insert('schedule', { ...d, created_by: memberId });
+      api.ensureCards(data.plain ? id : null);
+      return id;
     },
-    updateSchedule: (id, data) => update('schedule', id, pick(data, SCHED_FIELDS)),
-    deleteSchedule: id => db.prepare('DELETE FROM schedule WHERE id = ?').run(id),
+    /** Every plan entry has an idea behind it; typed ones get a hidden one (hidden = also archived, so no list shows it). */
+    ensureCards(plainId = null) {
+      for (const x of db.prepare('SELECT * FROM schedule WHERE idea_id IS NULL OR idea_id NOT IN (SELECT id FROM ideas)').all()) {
+        if (isGap(x)) continue;
+        const idea = insert('ideas', { ...cardFor(x), created_by: x.created_by, hidden: 1, archived: 1, worked: x.id === plainId ? 1 : 0 });
+        db.prepare('UPDATE schedule SET idea_id = ? WHERE id = ?').run(idea, x.id);
+      }
+    },
+    cardOf: id => db.prepare('SELECT i.* FROM schedule s JOIN ideas i ON i.id = s.idea_id WHERE s.id = ?').get(id),
+    updateSchedule(id, data) {
+      const old = db.prepare('SELECT * FROM schedule WHERE id = ?').get(id);
+      if (!old) return;
+      const d = pick(data, SCHED_FIELDS);
+      update('schedule', id, d);
+      const card = api.cardOf(id);
+      if (card?.hidden && d.title && d.title !== old.title) {
+        // something else now: the old details and place no longer fit
+        update('ideas', card.id, { ...cardFor({ ...old, ...d }), description: null, details: null, duration: null, cost: null, source_url: null, place: null, maps_url: null, lat: null, lng: null, worked: 0 });
+        db.prepare('DELETE FROM bring WHERE idea_id = ? AND assignee_id IS NULL').run(card.id);
+      }
+      api.ensureCards();
+    },
+    deleteSchedule(id) {
+      const card = api.cardOf(id);
+      db.prepare('DELETE FROM schedule WHERE id = ?').run(id);
+      if (card?.hidden && !db.prepare('SELECT 1 FROM schedule WHERE idea_id = ?').get(card.id)) api.deleteIdea(card.id);
+    },
     // bring list
     addBring: (memberId, data) => {
       const d = pick(data, BRING_FIELDS);
@@ -320,5 +379,6 @@ export function openDb(path = ':memory:') {
       };
     },
   };
+  api.ensureCards(); // entries from before cards existed
   return api;
 }

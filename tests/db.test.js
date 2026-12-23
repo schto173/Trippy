@@ -65,7 +65,9 @@ test('deleting an idea keeps the schedule item', () => {
   const id = db.addIdea(a.id, { title: 'Lake' });
   db.addSchedule(a.id, { date: '2026-12-27', slot: 'afternoon', title: 'Lake', idea_id: id });
   db.deleteIdea(id);
-  assert.equal(db.state().schedule[0].idea_id, null);
+  const s = db.state();
+  assert.equal(s.schedule[0].idea_id, id); // the plan keeps its details and place
+  assert.equal(s.ideas[0].hidden, 1);
 });
 
 test('idea needs become linked bring items; delete keeps claimed ones', () => {
