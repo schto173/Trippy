@@ -1,5 +1,5 @@
 import { komootRoute } from './public/komoot.js';
-import { isCoords, placeOf } from './public/places.js';
+import { isCoords, placeOf, isMapsLink } from './public/places.js';
 // AI helpers: link fetching, GLM calls (OpenAI-compatible), geocoding.
 const GLM_BASE_URL = (process.env.GLM_BASE_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '');
 const GLM_MODEL = process.env.GLM_MODEL || 'glm-5.3';
@@ -228,7 +228,8 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     title: String(ai.title || page?.title || text || 'New idea').slice(0, 80),
     description: ai.description || page?.description || '',
     details: tidyDetails(ai.details),
-    url: url && !komootRoute(url) ? page?.finalUrl || url : null,
+    url: url && !komootRoute(url) && !isMapsLink(url) ? page?.finalUrl || url : null,
+    maps_url: isMapsLink(url) ? url : null,
     route_url: komootRoute(url)?.url ?? null, // keeps the share token
     place: placeName(ai.place, ai.title || page?.title),
     lat: coords?.lat ?? null,

@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { komootRoute } from './public/komoot.js';
+import { isMapsLink } from './public/places.js';
+import { parseCoordsFromUrl } from './ai.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -32,13 +34,16 @@ CREATE TABLE IF NOT EXISTS bring (
   assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
 );`;
 
-const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
+const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
 
-/** Moves a Komoot link from "link" to "route". */
-const routeFromLink = d => {
+/** Komoot and Google Maps links go to their own fields, wherever they were typed. */
+const sortLinks = d => {
+  if (isMapsLink(d.url)) { d.maps_url ||= d.url; d.url = null; }
+  const pin = d.maps_url && parseCoordsFromUrl(d.maps_url);
+  if (pin) Object.assign(d, { lat: pin.lat, lng: pin.lng });
   const found = komootRoute(d.url);
   if (!found) return d;
   if (!d.route_url) d.route_url = found.url;
@@ -61,7 +66,7 @@ export function openDb(path = ':memory:') {
   // migrations
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'details')) db.exec('ALTER TABLE ideas ADD COLUMN details TEXT');
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'route_url')) db.exec('ALTER TABLE ideas ADD COLUMN route_url TEXT');
-  for (const col of ['image_url', 'image_page', 'image_credit', 'route_checked', 'pin_exact']) {
+  for (const col of ['image_url', 'image_page', 'image_credit', 'route_checked', 'pin_exact', 'maps_url']) {
     if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} TEXT`);
   }
   // a Komoot link belongs in the route field, wherever it was typed
@@ -135,7 +140,7 @@ export function openDb(path = ':memory:') {
     // ideas
     /** data.needs (optional): [{item, qty, category}] saved as bring items linked to the idea. */
     addIdea(memberId, data) {
-      const d = routeFromLink(pick(data, IDEA_FIELDS));
+      const d = sortLinks(pick(data, IDEA_FIELDS));
       if (!d.title) throw new Error('title required');
       const id = insert('ideas', { ...d, created_by: memberId });
       for (const n of Array.isArray(data.needs) ? data.needs.slice(0, 30) : []) {
@@ -146,7 +151,7 @@ export function openDb(path = ':memory:') {
     updateIdea(id, data) {
       const old = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
       if (!old) return;
-      const changes = routeFromLink(pick({ ...data, archived: undefined }, IDEA_FIELDS));
+      const changes = sortLinks(pick({ ...data, archived: undefined }, IDEA_FIELDS));
       if (changes.place !== undefined && (changes.place || '') !== (old.place || '')) changes.pin_exact = null;
       const typed = data.image_url === undefined ? undefined : String(data.image_url || '').trim();
       const shown = /^https?:/.test(old.image_url || '') ? old.image_url : '';
