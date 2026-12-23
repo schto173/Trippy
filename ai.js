@@ -40,6 +40,20 @@ const meta = (html, name) => {
   return c ? decodeEntities(c).trim() : '';
 };
 
+/** Recipe sites describe the recipe for search engines: exact ingredients and steps. */
+function recipeText(html) {
+  for (const [, json] of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const data = JSON.parse(json);
+      const r = [data, data['@graph']].flat(2).find(x => [x?.['@type']].flat().includes('Recipe'));
+      if (!r?.recipeIngredient) continue;
+      const steps = [r.recipeInstructions].flat().flatMap(x => x?.itemListElement || x).map(x => (typeof x === 'string' ? x : x?.text)).filter(Boolean);
+      return decodeEntities(`Recipe: ${r.name}. Serves: ${[r.recipeYield].flat()[0] ?? '?'}. Ingredients: ${[r.recipeIngredient].flat().join('; ')}. Steps: ${steps.join(' ')}\n`.replace(/<[^>]+>/g, ' '));
+    } catch { /* broken data: use the plain text */ }
+  }
+  return '';
+}
+
 /** Fetch a page and reduce it to a few fields + plain text. Never throws. */
 export async function fetchPage(url, { timeoutMs = 8000 } = {}) {
   const out = { url, finalUrl: url, title: '', description: '', text: '', image: '', coords: parseCoordsFromUrl(url) };
@@ -63,10 +77,10 @@ export async function fetchPage(url, { timeoutMs = 8000 } = {}) {
       const lng = html.match(/"longitude"\s*:\s*"?(-?\d{1,3}\.\d+)/)?.[1] || meta(html, 'place:location:longitude');
       if (lat && lng) out.coords = { lat: Number(lat), lng: Number(lng) };
     }
-    out.text = decodeEntities(html
+    out.text = (recipeText(html) + decodeEntities(html
       .replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi, ' ')
       .replace(/<[^>]+>/g, ' '))
-      .replace(/\s+/g, ' ').trim().slice(0, 6000);
+      .replace(/\s+/g, ' ').trim()).slice(0, 6000);
   } catch { /* unreachable or blocked: keep what we have */ }
   return out;
 }
@@ -220,6 +234,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     description: ai.description || page?.description || '',
     details: tidyDetails(ai.details),
     url: url && !komootRoute(url) && !isMapsLink(url) ? page?.finalUrl || url : null,
+    unread: !!page && !page.text, // the site refused us: details are the model's own
     maps_url: isMapsLink(url) ? url : null,
     route_url: komootRoute(url)?.url ?? null, // keeps the share token
     place: placeName(ai.place, ai.title || page?.title),

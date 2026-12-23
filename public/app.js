@@ -3,6 +3,7 @@ import { groupIds, splitGroups, personalList, itemKey } from './group.js';
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
 import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
+import { dishName, chefkochSearch, isChefkoch } from './recipes.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -605,7 +606,8 @@ function ideaCard(i, n, isScheduled) {
       <div class="links">
         ${mapsLinkOf(i) ? `<a class="lnk" href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
         ${parkingUrl(i) ? `<a class="lnk" href="${esc(parkingUrl(i))}" target="_blank" rel="noopener" aria-label="${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}">${icon('nav')} Parking</a>` : ''}
-        ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Website</a>` : ''}
+        ${i.url && i.url !== i.route_url ? `<a class="lnk" href="${esc(i.url)}" target="_blank" rel="noopener">${icon(isChefkoch(i.url) ? 'cook' : 'link')} ${isChefkoch(i.url) ? 'Chefkoch recipe' : 'Website'}</a>` : ''}
+        ${i.kind === 'food' && !i.url ? `<button class="lnk" data-recipe="${i.id}">${icon('cook')} Find on Chefkoch</button>` : ''}
         ${komootRoute(i.route_url) ? `<button class="lnk" data-route="${i.id}">${icon('hike')} Komoot route</button>` : isHike(i) ? `<button class="lnk quiet" data-route-add="${i.id}">${icon('add')} Route</button>` : ''}
         ${S.bring.some(b => b.idea_id === i.id) ? '' : `<button class="lnk quiet" data-needs-edit="${i.id}" aria-label="Add something to bring for ${esc(i.title)}">${icon('add')} To bring</button>`}
       </div>
@@ -652,6 +654,27 @@ function routeForm(i) {
       const r = komootRoute(v);
       if (v && !r) return toast('That is not a Komoot tour link');
       await act(() => api('PATCH', `/api/ideas/${i.id}`, { route_url: r?.url || '' }), v ? 'Route added' : 'Route removed');
+      close();
+    };
+  });
+}
+
+/** Look a dish up on Chefkoch and keep the link of the recipe you like. */
+function recipeForm(i) {
+  sheet(`
+    <h2>Recipe for ${esc(i.title)}</h2>
+    <label for="c-dish">Dish (German finds the most)</label><input id="c-dish" value="${esc(dishName(i.title))}">
+    <a class="btn light block" id="c-find" style="margin-top:0.6rem" target="_blank" rel="noopener">${icon('cook')} Search on Chefkoch</a>
+    <label for="c-url">Found one? Paste its link</label><input id="c-url" type="url" placeholder="https://www.chefkoch.de/rezepte/…">
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="c-save">Save</button></div>
+  `, (el, close) => {
+    const dish = $('#c-dish', el), find = $('#c-find', el);
+    const sync = e => { e?.stopPropagation(); find.href = chefkochSearch(dish.value || i.title); }; // only a search word: nothing to lose
+    dish.oninput = sync; sync();
+    $('#c-save', el).onclick = async () => {
+      const url = $('#c-url', el).value.match(/https?:\/\/\S+/)?.[0];
+      if (!url) return toast('Paste the link of the recipe', true);
+      await act(() => api('PATCH', `/api/ideas/${i.id}`, { url }), 'Recipe saved');
       close();
     };
   });
@@ -1404,6 +1427,7 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
       Looks similar to ${sim.map(s => `<b>${esc(s.title)}</b>`).join(', ')}.
       <div class="row wrap" style="margin-top:0.4rem">${sim.slice(0, 2).map(s => `<button class="btn small" data-upvote="${s.id}">${icon('up')} Vote “${esc(s.title)}” instead</button>`).join('')}</div>
     </div>` : ''}
+    ${draft.unread && draft.kind === 'food' ? `<div class="tip" role="note">${icon('idea')}<div class="grow">The website didn’t let the app read this recipe, so the ingredients below are the AI’s own version. For the original, copy the recipe’s text and paste that instead.</div></div>` : ''}
     ${ideaFields(draft)}
     ${fold('f-needs', draft.kind === 'food' ? 'cart' : 'bring', `${draft.kind === 'food' ? 'Ingredients' : 'What we need'}${needCount ? ` <span class="count">${needCount}</span>` : ''}`, `<div id="f-needs"></div>
       <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges" aria-label="Add item"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>`)}
@@ -2095,6 +2119,7 @@ document.addEventListener('click', async e => {
     const i = S.ideas.find(x => x.id === Number(d.photo));
     return i && photoSheet(i);
   }
+  if (d.recipe) return recipeForm(S.ideas.find(x => x.id === Number(d.recipe)));
   if (d.route || d.routeAdd) {
     const i = S.ideas.find(x => x.id === Number(d.route || d.routeAdd));
     return i && routeSheet(i);
