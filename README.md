@@ -13,9 +13,9 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 
 ## What's in it
 
-**Two modes** (anyone can switch; it picks by date):
+**The view follows the date by itself** (preview the trip view under ⚙):
 - **Planning**: Ideas · Plan · Bring · Map
-- **On the trip**: Today · Map · Bring · Ideas
+- **On the trip**: Today · Plan · Bring · Map · Ideas
 
 **Ideas**
 - Paste a link, type, or talk. GLM turns it into a worked-out card: a recipe with every ingredient for your group size; parking and tips for an activity. Several ideas in one dictation get split up. The trip's settings (group size, dogs, notes) shape every AI answer.

@@ -53,21 +53,24 @@ function setEasy(on) {
 }
 setEasy(isEasy());
 
-// ---------- mode: planning before the trip, "on the trip" during it ----------
+// ---------- views follow the date: planning before the trip, Today first during it ----------
 const MODE_TABS = {
   planning: [['ideas', 'idea', 'Ideas'], ['plan', 'plan', 'Plan'], ['bring', 'bring', 'Bring'], ['map', 'map', 'Map']],
-  trip: [['today', 'sun', 'Today'], ['map', 'map', 'Map'], ['bring', 'bring', 'Bring'], ['ideas', 'idea', 'Ideas']],
+  trip: [['today', 'sun', 'Today'], ['plan', 'plan', 'Plan'], ['bring', 'bring', 'Bring'], ['map', 'map', 'Map'], ['ideas', 'idea', 'Ideas']],
 };
 function autoMode() {
   const days = S ? tripDays() : [];
   return days.length && todayIso() >= days[0] && todayIso() <= days.at(-1) ? 'trip' : 'planning';
 }
-const mode = () => ls.get('mode') || autoMode();
-function setMode(m) {
-  m === autoMode() ? ls.del('mode') : ls.set('mode', m);
-  const tabs = MODE_TABS[m].map(t => t[0]);
-  ui.tab = m === 'trip' ? 'today' : (tabs.includes(ui.tab) ? ui.tab : 'ideas');
-  ls.set('tab', ui.tab);
+const mode = () => (ui.previewTrip ? 'trip' : autoMode()); // the preview lasts until the app is closed
+ls.del('mode'); // older versions stored a choice
+let shownMode = null, shownDay = null;
+/** The trip starts, ends, or the app is opened during it: go to the first tab, on today. */
+function followDate() {
+  const m = mode(), today = todayIso();
+  if (m !== shownMode && (shownMode || m === 'trip') && !ui.keepTab) { ui.tab = MODE_TABS[m][0][0]; ls.set('tab', ui.tab); }
+  if (shownDay && today !== shownDay && ui.day === shownDay) ui.day = null; // past midnight
+  ui.keepTab = false; shownMode = m; shownDay = today;
 }
 
 // ---------- speech ----------
@@ -301,6 +304,7 @@ function render() {
   if (me()?.picked === 0) return renderPickAnimal(app);
   if (S.trip && !S.trip.setup_done) { ui.setupView = true; return renderSetup(app); }
   ui.setupView = false;
+  followDate();
   const days = tripDays();
   const today = todayIso();
   if (!ui.day || !days.includes(ui.day)) ui.day = days.includes(today) ? today : days[0] || null;
@@ -316,15 +320,11 @@ function render() {
       <button class="icon-btn" data-act="settings" aria-label="Trip settings">${icon('settings')}</button>
      </div>
     </header>
-    <div class="modewrap"><div class="modebar" role="group" aria-label="App mode">
-      <button class="${m === 'planning' ? 'on' : ''}" data-mode="planning" aria-pressed="${m === 'planning'}">${icon('idea')} Planning</button>
-      <button class="${m === 'trip' ? 'on' : ''}" data-mode="trip" aria-pressed="${m === 'trip'}">${icon('hike')} On the trip</button>
-    </div></div>
     ${online ? '' : '<div class="banner">Offline: showing the last saved plan</div>'}
     ${DEMO ? '<div class="banner">Preview · sample data, simulated AI</div>' : ''}
     <main id="view"></main>
 
-    <nav class="tabbar ${easy || ls.get('voice') === '1' ? 'with-ask' : ''}" aria-label="Sections">
+    <nav class="tabbar ${easy || ls.get('voice') === '1' ? 'with-ask' : ''}" style="--n:${tabs.length}" aria-label="Sections">
       ${tabs.map(([id, ic, l], n) => `${n === 2 && (easy || ls.get('voice') === '1') ? `<button class="ask" data-act="assistant" aria-label="Voice assistant: reads this screen and listens">${icon('mic')}<span>Ask</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
     </nav>`;
   ({ today: renderToday, ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
@@ -1114,7 +1114,7 @@ function renderToday(view) {
   };
   const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
   view.innerHTML = `
-    ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">The trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}</div>` : ''}
+    ${before ? `<div class="banner" style="border-radius:0.75rem;margin-bottom:0.75rem">Preview: the trip starts in ${daysLeft} day${daysLeft > 1 ? 's' : ''}. <button class="linkbtn" data-act="preview-off">Back to planning</button></div>` : ''}
     ${dayNav(d)}
     ${next ? `<div class="card nextup">
       <div class="muted"><b class="nowtag ${current ? 'live' : ''}">${current ? 'Now' : isToday ? 'Next' : 'First up'}</b> · ${SLOTS[slotIdx(next.slot)].label} ${wxBadge(wx(d, next.slot))}</div>
@@ -1795,6 +1795,7 @@ function settingsSheet() {
       <div id="t-links"><p class="muted">Loading…</p></div>`)}
     <button class="fold rowbtn" id="t-addperson">${icon('users')}<span class="grow">${m?.admin ? 'People and groups' : 'Become admin'}</span>${icon('right')}</button>
     <button class="fold rowbtn" id="t-install">${icon('install')}<span class="grow">Install the app on this phone</span></button>
+    ${tripDays().length && todayIso() < tripDays()[0] && !ui.previewTrip ? `<button class="fold rowbtn" id="t-preview">${icon('sun')}<span class="grow">Preview the view for during the trip</span></button>` : ''}
     ${S.schedule.length ? '' : `<button class="fold rowbtn" id="t-redo">${icon('sparkle')}<span class="grow">Run the trip setup again</span></button>`}
     ${DEMO ? '<button class="btn light block" id="demo-reset" style="margin-top:0.55rem">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
   `, (el, close) => {
@@ -1806,6 +1807,7 @@ function settingsSheet() {
     $('#t-save', el).onclick = async () => {
       await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved').catch(() => {});
     };
+    $('#t-preview', el)?.addEventListener('click', () => { ui.previewTrip = true; close(); });
     $('#t-redo', el)?.addEventListener('click', async () => { await act(() => api('PATCH', '/api/trip', { setup_done: false })); close(); });
     const fields = id => {
       const card = el.querySelector(`[data-stay-card="${id}"]`);
@@ -2052,7 +2054,6 @@ document.addEventListener('click', async e => {
   if (!t || t.closest('#sheet-root') || e.target.closest('a')) return; // links inside a row just open
   const d = t.dataset;
 
-  if (d.mode) { setMode(d.mode); render(); window.scrollTo(0, 0); return; }
   if (d.tab) return goTab(d.tab);
   if (d.kind) { ui.kindFilter = d.kind; return render(); }
   if (d.day) { ui.day = d.day; render(); if (isEasy()) speak(fmtDay(d.day, true)); return; }
@@ -2181,6 +2182,7 @@ document.addEventListener('click', async e => {
         reviewIdeas(r.ideas);
       });
     }
+    case 'preview-off': ui.previewTrip = false; return render();
     case 'bring-add': return bringAddSheet();
     case 'bring-from-plan':
       return busy(t, 'Checking the plan…', async () => {
@@ -2204,8 +2206,9 @@ document.addEventListener('click', async e => {
 // ---------- boot ----------
 window.addEventListener('online', refresh);
 window.addEventListener('offline', () => { online = false; if (!isBusy()) render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-setInterval(() => { if (!document.hidden) refresh(); }, DEMO ? 15000 : 60000); // fallback if live updates drop
+const dayChanged = () => { if (shownDay && shownDay !== todayIso()) pendingRender = true; };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { dayChanged(); refresh(); } });
+setInterval(() => { if (!document.hidden) { dayChanged(); refresh(); } }, DEMO ? 15000 : 60000); // fallback if live updates drop
 connectLive();
 if (!DEMO && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then(reg => {
@@ -2222,7 +2225,7 @@ if (!DEMO && 'serviceWorker' in navigator) {
 const shared = new URLSearchParams(location.search);
 if (shared.has('text') || shared.has('url') || shared.has('title')) {
   ls.set('draft', [shared.get('title'), shared.get('text'), shared.get('url')].filter(Boolean).join(' '));
-  ui.tab = 'ideas';
+  ui.tab = 'ideas'; ui.keepTab = true;
   history.replaceState(null, '', '/');
 }
 
