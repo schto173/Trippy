@@ -1,5 +1,5 @@
 import { rejoinLink, rejoinToken } from './rejoin.js';
-import { groupIds, personalList, itemKey } from './group.js';
+import { groupIds, splitGroups, personalList, itemKey } from './group.js';
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
 import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
@@ -1470,15 +1470,21 @@ function bringForm(b = {}) {
 
 async function adminSheet() {
   if (!me()?.admin) return adminLogin();
-  const groupOf = m => groupIds(S.members, m.id).slice(1).map(id => member(id)?.name).join(', ');
+  const { groups, singles } = splitGroups(S.members);
+  const bin = m => (m.id === S.me ? '' : `<button class="btn small ghost" data-remove="${m.id}" aria-label="Remove ${esc(m.name)}">${icon('trash')}</button>`);
+  const who = m => `<span>${m.emoji} ${esc(m.name)}${m.id === S.me ? ' <span class="muted">(you)</span>' : ''}</span>`;
   sheet(`
     <h2>People and groups</h2>
-    <div class="card" style="padding:0.25rem 0.9rem">${S.members.map(m => `<div class="bring-row">
-      <label class="pick grow"><input type="checkbox" value="${m.id}"> <span>${m.emoji} ${esc(m.name)}<span class="muted" style="display:block">${groupOf(m) ? `with ${esc(groupOf(m))}` : 'on their own'}</span></span></label>
-      ${m.id === S.me ? '' : `<button class="btn small ghost" data-remove="${m.id}" aria-label="Remove ${esc(m.name)}">${icon('trash')}</button>`}
+    ${groups.map((g, n) => `<div class="teambox">
+      <div class="row"><b class="grow">${icon('users')} Group ${n + 1}</b><button class="btn small ghost" data-split="${g[0].id}">Split up</button></div>
+      ${g.map(m => `<div class="bring-row"><div class="grow t">${who(m)}</div>${bin(m)}</div>`).join('')}
+      ${singles.length ? `<button class="btn small light block" data-join="${n}">${icon('add')} Add ticked people to group ${n + 1}</button>` : ''}
+    </div>`).join('')}
+    ${singles.length ? `<div class="section-title">Not in a group</div>
+    <div class="card" style="padding:0.25rem 0.9rem">${singles.map(m => `<div class="bring-row">
+      <label class="pick grow"><input type="checkbox" value="${m.id}"> ${who(m)}</label>${bin(m)}
     </div>`).join('')}</div>
-    <button class="btn light block" id="a-group">${icon('users')} Group the ticked people</button>
-    <p class="muted">Tick who belongs together. Tick one person alone to take them out of their group.</p>
+    ${singles.length > 1 ? `<button class="btn light block" id="a-group">${icon('users')} Make a new group of the ticked</button>` : ''}` : ''}
     <div class="section-title">${icon('add')} Add a person</div>
     <label for="a-name">Their name</label><input id="a-name" maxlength="30" placeholder="e.g. Alex">
     <p class="muted">Then send them their link. They need no password or trip code.</p>
@@ -1490,12 +1496,18 @@ async function adminSheet() {
       toast(done);
       adminSheet();
     };
+    const ticked = () => [...el.querySelectorAll('input[type=checkbox]:checked')].map(x => Number(x.value));
     $('#a-back', el).onclick = settingsSheet;
-    $('#a-group', el).onclick = () => {
-      const ids = [...el.querySelectorAll('input[type=checkbox]:checked')].map(x => Number(x.value));
-      if (!ids.length) return toast('Tick who belongs together', true);
-      admin('/api/admin/group', { member_ids: ids }, 'Saved');
-    };
+    $('#a-group', el)?.addEventListener('click', () => {
+      if (ticked().length < 2) return toast('Tick at least two people', true);
+      admin('/api/admin/group', { member_ids: ticked() }, 'Group made');
+    });
+    el.querySelectorAll('[data-join]').forEach(b => b.onclick = () => {
+      if (!ticked().length) return toast('First tick who to add, below', true);
+      admin('/api/admin/group', { member_ids: [...groups[b.dataset.join].map(m => m.id), ...ticked()] }, 'Added to the group');
+    });
+    // one id on its own dissolves that whole group
+    el.querySelectorAll('[data-split]').forEach(b => b.onclick = () => admin('/api/admin/group', { member_ids: [Number(b.dataset.split)] }, 'Group split up'));
     el.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
       const m = member(Number(b.dataset.remove));
       // ask() opens on top; redraw the sheet either way

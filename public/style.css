@@ -211,6 +211,8 @@ html.easy .item .t { font-size: 1.15rem; }
 .pick { display: flex; gap: 0.7rem; align-items: center; min-height: var(--tap); font-size: 1.05rem; font-weight: 600; color: var(--ink); }
 .pick input { width: 1.5rem; min-height: 1.5rem; flex: none; }
 .packwith { display: flex; gap: 0.4rem; align-items: center; margin: 0.4rem 0.2rem; font-weight: 650; }
+.teambox { border: 2.5px solid var(--forest); border-radius: 0.9rem; padding: 0.5rem 0.8rem 0.7rem; margin-bottom: 0.7rem; background: #fff; }
+.teambox b { display: flex; gap: 0.4rem; align-items: center; }
 .need-row { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.35rem; }
 .need-row input { min-width: 0; }
 .need-row input.grow { flex: 1; width: auto; }

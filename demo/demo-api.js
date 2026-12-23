@@ -369,6 +369,8 @@
     ['POST', /^\/api\/admin\/check$/, () => { find(st.members, 1).admin = 1; }],
     ['POST', /^\/api\/admin\/group$/, (b) => {
       const ids = (b.member_ids || []).map(Number), team = Math.max(0, ...st.members.map(m => m.team || 0)) + 1;
+      const old = st.members.find(m => m.id === ids[0])?.team;
+      for (const m of st.members) if (old != null && m.team === old) m.team = null;
       for (const m of st.members) if (ids.includes(m.id)) m.team = team;
       for (const m of st.members) if (m.team != null && st.members.filter(o => o.team === m.team).length < 2) m.team = null;
     }],

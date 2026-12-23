@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../db.js';
 import { createApp } from '../server.js';
-import { groupIds, personalList } from '../public/group.js';
+import { groupIds, personalList, splitGroups } from '../public/group.js';
 
 const setup = () => {
   const db = openDb();
@@ -77,4 +77,11 @@ test('api: ticking is only for yourself and your group', async () => {
   const state = (await call('GET', '/api/state', a.token)).data;
   assert.deepEqual(state.packed, [{ member_id: b.member.id, item: 'hiking boots' }]);
   app.locals.closeLive(); srv.close();
+});
+
+test('admin view: groups are listed as groups, singles apart', () => {
+  const m = [{ id: 1, team: 2 }, { id: 2 }, { id: 3, team: 5 }, { id: 4, team: 2 }, { id: 5, team: 5 }];
+  const { groups, singles } = splitGroups(m);
+  assert.deepEqual(groups.map(g => g.map(x => x.id)), [[1, 4], [3, 5]]);
+  assert.deepEqual(singles.map(x => x.id), [2]);
 });

@@ -7,6 +7,13 @@ export const groupIds = (members, id) => {
   return [id, ...members.filter(m => team != null && m.team === team && m.id !== id).map(m => m.id)];
 };
 
+/** Everyone, as the groups and those on their own. */
+export const splitGroups = members => {
+  const byTeam = new Map();
+  for (const m of members) if (m.team != null) byTeam.set(m.team, [...(byTeam.get(m.team) || []), m]);
+  return { groups: [...byTeam.values()], singles: members.filter(m => m.team == null) };
+};
+
 /** "Each person" items, one line per name however many activities need it. */
 export const personalList = (bring, packed) => {
   const byKey = new Map();
