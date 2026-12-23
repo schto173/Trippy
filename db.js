@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS bring (
   assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
 );`;
 
-const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
+const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
@@ -77,6 +77,10 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('photos_optin')) {
     db.exec("UPDATE ideas SET image_url = NULL, image_page = NULL, image_credit = NULL WHERE image_credit IS NOT NULL OR image_url = 'none'");
     db.prepare("INSERT INTO settings (key, value) VALUES ('photos_optin', '1')").run();
+  }
+  if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'parking')) {
+    db.exec('ALTER TABLE ideas ADD COLUMN parking TEXT; ALTER TABLE ideas ADD COLUMN parking_lat REAL; ALTER TABLE ideas ADD COLUMN parking_lng REAL; ALTER TABLE ideas ADD COLUMN parking_auto INTEGER;');
+    db.exec('UPDATE ideas SET route_checked = NULL WHERE pin_exact = 1'); // routes read again, so their car park lands in the new field
   }
   if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === 'idea_id')) db.exec('ALTER TABLE bring ADD COLUMN idea_id INTEGER');
   if (!db.prepare('SELECT 1 FROM settings WHERE key = ?').get('trip_name')) {
@@ -161,13 +165,27 @@ export function openDb(path = ':memory:') {
       } else if (['title', 'place'].some(k => changes[k] !== undefined && (changes[k] || '') !== (old[k] || ''))) {
         Object.assign(changes, { image_url: null, image_page: null, image_credit: null }); // search again
       }
+      if (changes.parking !== undefined && (changes.parking || '') !== (old.parking || '')) {
+        const pin = changes.parking && parseCoordsFromUrl(changes.parking);
+        Object.assign(changes, { parking_lat: pin?.lat ?? null, parking_lng: pin?.lng ?? null, parking_auto: null });
+      }
+      // a car park found for another route goes with that route
+      else if (old.parking_auto && changes.route_url !== undefined && changes.route_url !== old.route_url) {
+        Object.assign(changes, { parking: null, parking_lat: null, parking_lng: null, parking_auto: null });
+      }
       update('ideas', id, changes);
     },
     /** Start or car park of a route. The exact pin is what we navigate to. */
     setStart(id, routeUrl, start) {
       const old = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id);
       if (!old || old.route_url !== routeUrl) return;
-      update('ideas', id, { route_checked: start?.retry ? null : routeUrl, ...(start && { lat: start.lat, lng: start.lng, place: start.place, pin_exact: 1, duration: old.duration || start.duration }) });
+      const p = start?.parking;
+      update('ideas', id, {
+        route_checked: start?.retry ? null : routeUrl,
+        ...(start && { lat: start.lat, lng: start.lng, place: start.place, pin_exact: 1, duration: old.duration || start.duration || null }),
+        // never over a parking the group typed
+        ...(p && (!old.parking || old.parking_auto) && { parking: p.name, parking_lat: p.lat, parking_lng: p.lng, parking_auto: 1 }),
+      });
     },
     requestPhoto: id => update('ideas', id, { image_url: 'wanted', image_page: null, image_credit: null }),
     /** Result of the photo search; null means nothing fitted. */

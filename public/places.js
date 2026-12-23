@@ -24,5 +24,11 @@ const somewhere = i => i?.kind !== 'food' && (i?.lat != null || !!i?.place);
 export const autoMapsUrl = i => (somewhere(i) ? mapUrl(i.lat, i.lng, navName(i)) : null);
 /** What the idea's Maps link is: the one the group pasted, else the built one. */
 export const mapsLinkOf = i => i?.maps_url || autoMapsUrl(i);
-/** Where "Go" and "Navigate" lead. */
-export const goUrl = i => i?.maps_url || (somewhere(i) ? navUrl(i.lat, i.lng, navName(i)) : null);
+/** The parking spot: a pasted Maps link, a found car park (exact pin) or a typed name. */
+export const parkingUrl = i => {
+  if (!i?.parking) return null;
+  if (isMapsLink(i.parking)) return i.parking;
+  return i.parking_lat != null ? navUrl(i.parking_lat, i.parking_lng) : navUrl(null, null, i.parking);
+};
+/** Where "Go" and "Navigate" lead: the parking when there is one. */
+export const goUrl = i => parkingUrl(i) || i?.maps_url || (somewhere(i) ? navUrl(i.lat, i.lng, navName(i)) : null);

@@ -26,7 +26,7 @@ test('heads to the nearest public car park, not a customers-only one', async t =
     { lat: 47.867, lon: 8.035, tags: { name: 'Wanderparkplatz Rinken' } },
   ]));
   const s = await findStart(link);
-  assert.deepEqual([s.lat, s.lng, s.place], [47.867, 8.035, 'Wanderparkplatz Rinken, Feldberg']);
+  assert.deepEqual([s.parking.lat, s.parking.name, s.lat], [47.867, 'Wanderparkplatz Rinken, Feldberg', 47.866]);
 });
 
 test('without a car park the start of the walk is the target', async t => {

@@ -46,7 +46,7 @@ async function village({ lat, lng }) {
 
 const time = m => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 >= 5 ? ` ${Math.round((m % 60) / 5) * 5} min` : ''}` : `${m} min`);
 
-/** {lat, lng, place, duration} for a route link, or null when the tour can't be read (private, not a tour). */
+/** {lat, lng, place, parking, duration} for a route link, or null when the tour can't be read (private, not a tour). */
 export async function findStart(routeUrl, { waits = [3000, 8000] } = {}) {
   const route = komootRoute(routeUrl);
   if (!route) return null;
@@ -56,13 +56,13 @@ export async function findStart(routeUrl, { waits = [3000, 8000] } = {}) {
   if (!tour) return null;
   let parking = null, retry = false;
   try { parking = await findParking(tour, waits); } catch { retry = true; } // use the start for now, look again later
-  const target = parking || tour;
-  const where = await village(target);
-  const label = parking?.name || (parking ? 'Car park' : 'Start of the route');
+  const where = await village(tour);
+  const named = label => (where && !label.includes(where) ? `${label}, ${where}` : label);
   return {
     retry,
-    lat: target.lat, lng: target.lng,
-    place: where && !label.includes(where) ? `${label}, ${where}` : label,
+    lat: tour.lat, lng: tour.lng,
+    place: named('Start of the route'),
+    parking: parking && { lat: parking.lat, lng: parking.lng, name: named(parking.name || 'Car park') },
     duration: [tour.minutes && time(tour.minutes), tour.km && `${tour.km} km`, tour.ascent && `${tour.ascent} m up`].filter(Boolean).join(' · ') || null,
   };
 }

@@ -1,6 +1,6 @@
 // Trip Planner PWA client (vanilla JS, no build step)
 import { icon } from './icons.js';
-import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, navUrl, mapUrl as gmaps } from './places.js';
+import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -519,6 +519,7 @@ function ideaCard(i, n, isScheduled) {
       ${needsBlock(i)}
       <div class="row wrap" style="margin-top:0.35rem;font-size:0.9rem">
         ${mapsLinkOf(i) ? `<a href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">${icon('pin')} ${esc(placeOf(i) || 'Map')}</a>` : ''}
+        ${parkingUrl(i) ? `<a href="${esc(parkingUrl(i))}" target="_blank" rel="noopener">${icon('nav')} ${esc(isMapsLink(i.parking) ? 'Parking' : `Parking: ${i.parking}`)}</a>` : ''}
         ${i.url && i.url !== i.route_url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">${icon('link')} Link</a>` : ''}
       </div>
       ${routeBlock(i)}
@@ -888,7 +889,7 @@ function planItem(x) {
     ${x.kind === 'meal' && x.cook_id ? `<div class="muted">${icon('cook')} ${face(x.cook_id)} ${esc(member(x.cook_id)?.name || '')} cooks</div>` : ''}
     ${where || idea?.route_url ? `<div class="row" style="margin-top:0.4rem">
       ${routeLink(idea, 'btn small light', 'Komoot')}
-      ${where ? `<a class="right btn small ghost" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
+      ${where ? `<a class="right btn small ghost" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Navigate to ${esc(idea.parking ? `the parking for ${idea.title}` : placeOf(idea) || idea.title)}">${icon('nav')} Go</a>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -993,7 +994,7 @@ function renderToday(view) {
   const goBtn = x => {
     const i = idea(x);
     if (!i || !goUrl(i)) return '';
-    return `<a class="btn ember navbtn" href="${esc(goUrl(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(placeOf(i) || i.title)}</a>`;
+    return `<a class="btn ember navbtn" href="${esc(goUrl(i))}" target="_blank" rel="noopener">${icon('nav')} Navigate to ${esc(i.parking ? 'parking' : placeOf(i) || i.title)}</a>`;
   };
   const daysLeft = Math.round((new Date(days[0] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
   view.innerHTML = `
@@ -1071,7 +1072,7 @@ function mountMap(items, el = 'map') {
   for (const i of S.ideas) if (i.lat != null && !i.archived) {
     const hot = todayIds.has(i.id);
     L.marker([i.lat, i.lng], { icon: pin(icon((KIND[i.kind] || KIND.activity).icon), hot ? 'hot' : todayIds.size ? 'dim' : '', hot ? 40 : 34), zIndexOffset: hot ? 400 : 0, title: i.title }).addTo(map)
-      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${esc(mapsLinkOf(i))}" target="_blank" rel="noopener">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
+      .bindPopup(`<b>${esc(i.title)}</b><br>${i.score} points${hot ? ' · planned this day' : ''}<br><a href="${esc(goUrl(i))}" target="_blank" rel="noopener">Directions</a>${komootRoute(i.route_url) ? ` · <a href="${esc(komootRoute(i.route_url).url)}" target="_blank" rel="noopener">Komoot route</a>` : ''}`);
     if (hot || !todayIds.size) pts.push([i.lat, i.lng]);
   }
   const fit = () => pts.length && map.fitBounds(pts, { padding: [40, 40], maxZoom: 13 });
@@ -1107,6 +1108,7 @@ function readIdeaForm(el, draft) {
     lat: draft.lat ?? null, lng: draft.lng ?? null,
     // the built link follows the place; only a different one is kept
     maps_url: [autoMapsUrl(draft), ''].includes($('#f-maps', el).value.trim()) ? '' : $('#f-maps', el).value.trim(),
+    parking: $('#f-parking', el).value.trim(),
     needs: draft.id ? undefined : draft.needs,
   };
 }
@@ -1135,6 +1137,7 @@ const ideaFields = draft => `
     <div class="nofood"><label for="f-place">Place (name as on Google Maps)</label><input id="f-place" value="${esc(isCoords(draft.place) ? draft.title : draft.place)}" placeholder="Restaurant Adler, Hinterzarten"></div>
     ${draft.id ? `<label for="f-image">Photo link</label><input id="f-image" value="${esc(hasPhoto(draft) ? draft.image_url : '')}" placeholder="optional">` : ''}
     <div class="nofood"><label for="f-maps">Google Maps link</label><input id="f-maps" value="${esc(mapsLinkOf(draft))}" placeholder="filled in from the place"></div>
+    <div class="nofood"><label for="f-parking">Parking (optional)</label><input id="f-parking" value="${esc(draft.parking)}" placeholder="name or Google Maps link"></div>
     <label for="f-url">Link</label><input id="f-url" value="${esc(draft.url)}" placeholder="https://…">
     <div class="nofood"><label for="f-route">Komoot route</label><input id="f-route" value="${esc(draft.route_url)}" placeholder="https://www.komoot.com/tour/…"></div>`;
 
@@ -1583,7 +1586,7 @@ function localCommand(t) {
   const s = t.toLowerCase();
   if (/^(what'?s next|next|was kommt|et après)/.test(s)) return { say: '', actions: [{ type: 'read', what: 'next' }] };
   if (/^(read|lies|lis)\b.*\b(day|tag|jour)\b|^read the (whole )?day/.test(s)) return { say: '', actions: [{ type: 'read', what: 'day' }] };
-  if (/^(navigate|take me|bring mich|emmène)/.test(s)) {
+  if (/^(navigate|take me|go there|let'?s go|drive|bring mich|emmène)/.test(s)) {
     if (/airbnb|house|home|haus|maison/.test(s)) { const st = stayForDay(ui.day || todayIso()); if (st) return { say: '', actions: [{ type: 'navigate', stay_id: st.id }] }; }
     const x = nextUp() || S.schedule.filter(y => y.date === ui.day)[0];
     if (x) return { say: '', actions: [{ type: 'navigate', schedule_id: x.id }] };
