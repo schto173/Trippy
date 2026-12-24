@@ -320,6 +320,7 @@ function render() {
     </nav>`;
   ({ today: renderToday, ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
   showDay();
+  offerInstall();
 }
 
 function renderJoin(app) {
@@ -1923,8 +1924,29 @@ function adminLogin() {
 
 // Chrome hands us this when the app can be installed
 let installPrompt = null;
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
-window.addEventListener('appinstalled', () => { installPrompt = null; toast('Installed: look for “Trip” on your home screen'); });
+const isInstalled = () => ['standalone', 'fullscreen', 'minimal-ui'].some(m => matchMedia(`(display-mode: ${m})`).matches) || navigator.standalone === true;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; offerInstall(); });
+/** Ask once per phone, as soon as the person is in and nothing else is open. After that it is only in the settings. */
+let offerTimer = null;
+function offerInstall() {
+  const can = () => installPrompt && !ls.get('install-asked') && !isInstalled() && matchMedia('(pointer: coarse)').matches
+    && !document.hidden && $('.tabbar') && !$('#sheet-root').children.length && !isBusy();
+  clearTimeout(offerTimer);
+  if (!can()) return; // the next redraw tries again
+  offerTimer = setTimeout(() => {
+    if (!can()) return;
+    ls.set('install-asked', '1');
+    if (!ls.get('install-asked')) return; // cannot remember it: better never than every time
+    sheet(`<div class="installask"><img src="/icons/icon-192.png" alt="" width="72" height="72">
+      <h2>Install the app?</h2>
+      <p class="muted">It goes on your home screen and shows the plan without signal too.</p></div>
+      <button class="btn ember block" id="i-yes">${icon('install')} Install</button>
+      <button class="btn ghost block" data-close style="margin-top:0.55rem">Not now</button>`, (el, close) => {
+      $('#i-yes', el).onclick = () => { installApp(); close(); };
+    });
+  }, 1200);
+}
+window.addEventListener('appinstalled', () => { installPrompt = null; ls.set('install-asked', '1'); toast('Installed: look for “Trip” on your home screen'); });
 async function installApp() {
   if (installPrompt) {
     const p = installPrompt;
@@ -1932,7 +1954,7 @@ async function installApp() {
     p.prompt();
     return;
   }
-  toast(matchMedia('(display-mode: standalone)').matches ? 'You are already in the installed app'
+  toast(isInstalled() ? 'You are already in the installed app'
     : 'Open in Chrome, then menu ⋮ → “Add to Home screen”');
 }
 
@@ -2009,7 +2031,7 @@ function settingsSheet() {
       <p class="muted">For a new phone. Whoever opens a link is that person, so send it only to them.</p>
       <div id="t-links"><p class="muted">Loading…</p></div>`)}
     <button class="fold rowbtn" id="t-addperson">${icon('users')}<span class="grow">${m?.admin ? 'People and groups' : 'Become admin'}</span>${icon('right')}</button>
-    <button class="fold rowbtn" id="t-install">${icon('install')}<span class="grow">Install the app on this phone</span></button>
+    ${isInstalled() ? '' : `<button class="fold rowbtn" id="t-install">${icon('install')}<span class="grow">Install the app on this phone</span></button>`}
     ${tripDays().length && todayIso() < tripDays()[0] && !ui.previewTrip ? `<button class="fold rowbtn" id="t-preview">${icon('sun')}<span class="grow">Preview the view for during the trip</span></button>` : ''}
     ${S.schedule.some(x => !x.auto) ? '' : `<button class="fold rowbtn" id="t-redo">${icon('sparkle')}<span class="grow">Run the trip setup again</span></button>`}
     ${DEMO ? '<button class="btn light block" id="demo-reset" style="margin-top:0.55rem">Reset sample data</button><button class="btn light block" id="demo-onboard" style="margin-top:0.5rem">Try the onboarding (empty trip)</button>' : ''}
@@ -2017,7 +2039,7 @@ function settingsSheet() {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
     showLinks($('#t-links', el));
     $('#t-addperson', el).onclick = adminSheet;
-    $('#t-install', el).onclick = installApp;
+    $('#t-install', el)?.addEventListener('click', installApp);
     $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {
       await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved').catch(() => {});

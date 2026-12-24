@@ -102,7 +102,7 @@ the webhook container. The deploy service only updates when you run `docker comp
 ## First use
 1. Open the site, enter the trip code, your name and an animal (Easy view can be switched on right there).
 2. Do the trip setup (see above).
-3. Share the link and the code with the group. In Chrome: ⋮ → **Add to Home screen**. Once installed it also
+3. Share the link and the code with the group. On Android the app asks once whether to install it; later it is under **⚙ → Install the app**. Once installed it also
    shows up in Android's Share menu, so a Google Maps place or a website can be shared straight in.
 
 ## Dev
