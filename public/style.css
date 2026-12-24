@@ -553,5 +553,6 @@ body.moving .strip button.drop { outline: 3px solid var(--brand); transform: sca
 html.easy .changes li { border: 2px solid #000; background: #fff; } html.easy .changes b { font-size: 1.3rem; } html.easy .changes small { font-size: 1.1rem; color: #000; }
 html.easy .accept { min-height: 4.5rem; font-size: 1.5rem; }
 
-.installask { text-align: center; padding: 0.4rem 0 0.6rem; } .installask img { border-radius: 1.1rem; }
+.installask { text-align: center; padding: 0.4rem 0 0.6rem; } 
 .installask h2 { padding: 0; margin: 0.7rem 0 0.2rem; text-align: center; }
+.join .logo { display: block; margin: 0 auto 0.6rem; }

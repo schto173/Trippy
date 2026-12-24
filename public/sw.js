@@ -1,7 +1,7 @@
 // Keeps one complete version of the app on the phone; never caches /api.
 // The server fills in the version from the contents of the files, so every change is a new version by itself.
 const CACHE = 'trip-__VERSION__';
-const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/day.js', '/kinds.js', '/group.js', '/rejoin.js', '/speech.js', '/mic-worklet.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png',
+const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/day.js', '/kinds.js', '/group.js', '/rejoin.js', '/speech.js', '/mic-worklet.js', '/style.css', '/manifest.webmanifest', '/icons/sledge-192.png',
   '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 
 self.addEventListener('install', e => {

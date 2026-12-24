@@ -327,7 +327,7 @@ function renderJoin(app) {
   let emoji = EMOJIS[Math.floor(Math.random() * EMOJIS.length)];
   app.innerHTML = `
     <div class="join">
-      <div class="hero">${icon('hike')}</div>
+      <img class="logo" src="/icons/sledge-192.png" alt="" width="104" height="104">
       <h1>Trip Planner</h1>
       <p class="muted" style="text-align:center">Plan a trip together</p>
       <label for="j-code">Trip code</label><input id="j-code" autocomplete="off" autocapitalize="off" placeholder="from the group chat">
@@ -1937,7 +1937,7 @@ function offerInstall() {
     if (!can()) return;
     ls.set('install-asked', '1');
     if (!ls.get('install-asked')) return; // cannot remember it: better never than every time
-    sheet(`<div class="installask"><img src="/icons/icon-192.png" alt="" width="72" height="72">
+    sheet(`<div class="installask"><img src="/icons/sledge-192.png" alt="" width="72" height="72">
       <h2>Install the app?</h2>
       <p class="muted">It goes on your home screen and shows the plan without signal too.</p></div>
       <button class="btn ember block" id="i-yes">${icon('install')} Install</button>
