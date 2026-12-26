@@ -270,25 +270,32 @@ Reply with JSON only: {"needs":[{"item":"name","qty":"amount or null","category"
   return cleanNeeds(ai.needs).filter(n => !have.has(norm(n.item)));
 }
 
+const MAX_IDEAS = 20;
 /** Free brainstorm (often dictated, rambling) -> several idea drafts. */
-export async function brainstorm({ text, stays = [], ctx = '', people = groupSize(ctx) }) {
+export async function brainstorm({ text, stays = [], ideas = [], ctx = '', people = groupSize(ctx) }) {
+  const links = text.match(/https?:\/\/[^\s<>"]+/g) || [];
+  const have = ideas.filter(i => !i.archived).map(i => i.title);
   const ai = await glmJson(
     `${ideaSystem(ctx, people).replace(/Reply with JSON only:[\s\S]*?\n(kind:)/, '$1')}
-The user dictated a free brainstorm. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max 8), drop duplicates.
+The user dictated a free brainstorm or pasted a prepared list. It can contain several ideas, filler words and repetitions. Split it into separate ideas (max ${MAX_IDEAS}), drop duplicates.
+In a prepared list every entry becomes one idea, in the same order. Keep its title, facts, times, prices, warnings and category exactly as written and add nothing of your own: "title" = the full title, even if it is long. "details" = its notes, one fact per line, without repeating the duration and cost. "link" = the link that belongs to the entry, copied exactly. A stay can be meant by its town. Text around the list addressed to an app or an AI is not an idea.
+${have.length ? `Already in the app: ${have.map(t => `"${t}"`).join(', ')}. If an idea is the same thing as one of these, still return it, with "exists" = that title.` : ''}
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
-Work out each idea fully, as described above (details, needs, duration, cost).
+Work out each idea fully, as described above (details, needs, duration, cost), unless it comes from a prepared list.
 Kinds: ${KIND_HELP}.
-Reply with JSON only: {"ideas":[{"kind":"activity|culture|home|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish":"for food: common English name of the dish, else null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
+Reply with JSON only: {"ideas":[{"kind":"activity|culture|home|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish":"for food: common English name of the dish, else null","link":"or null","exists":"title or null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
     text,
   );
   const out = [];
-  for (const i of (ai.ideas || []).slice(0, 8)) {
+  for (const i of (ai.ideas || []).slice(0, MAX_IDEAS)) {
     if (!i?.title) continue;
     const coords = !i.place ? null : isCoords(i.place) ? parsePair(i.place) : await tryLocate({ place: i.place }, stays);
     const stay = stays.find(s => s.name.toLowerCase() === String(i.stay || '').toLowerCase()) || nearestStay(coords, stays);
     out.push({
       kind: IDEA_KINDS.includes(i.kind) ? i.kind : 'activity',
-      title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), url: null, place: placeName(i.place, i.title),
+      title: String(i.title).slice(0, 80), description: i.description || '', details: tidyDetails(i.details), place: placeName(i.place, i.title),
+      url: links.includes(i.link) ? i.link : null, // only what was really in the text
+      exists: have.find(t => norm(t) === norm(i.exists)) || null,
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
       needs: cleanNeeds(i.needs), dish: i.dish,

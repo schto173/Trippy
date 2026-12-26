@@ -1629,6 +1629,37 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
 }
 
 /** Go through several AI ideas one by one: big, simple, read aloud. */
+/** A whole list at once: untick what you don't want, add the rest. Nobody has voted on them yet. */
+function pickIdeas(drafts) {
+  const keep = new Set(drafts.filter(d => !d.exists));
+  sheet(`
+    <h2>${drafts.length} ideas found</h2>
+    <div class="card" style="padding:0.25rem 0.9rem">
+      ${drafts.map((d, n) => `<div class="bring-row">
+        <button class="check ${keep.has(d) ? 'on' : ''}" data-pick="${n}" aria-pressed="${keep.has(d)}" aria-label="Add ${esc(d.title)}">${keep.has(d) ? icon('check') : ''}</button>
+        <div class="grow"><div class="t">${esc(d.title)}</div><div class="muted">${d.exists ? `Already there: ${esc(d.exists)}` : esc([KIND[d.kind]?.label, stay(d.stay_id)?.name, d.duration].filter(Boolean).join(' · '))}</div></div>
+      </div>`).join('')}
+    </div>
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="l-add"></button></div>
+  `, (el, close) => {
+    const add = $('#l-add', el);
+    const count = () => { add.textContent = `Add ${keep.size} idea${keep.size === 1 ? '' : 's'}`; add.disabled = !keep.size; };
+    count();
+    el.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => {
+      const d = drafts[b.dataset.pick], on = !keep.has(d);
+      on ? keep.add(d) : keep.delete(d);
+      b.classList.toggle('on', on); b.innerHTML = on ? icon('check') : ''; b.setAttribute('aria-pressed', on);
+      count();
+    });
+    add.onclick = () => busy(add, 'Adding…', async () => {
+      let n = 0;
+      for (const d of drafts.filter(x => keep.has(x))) { await saveIdea({ ...d, vote: false }, d); keep.delete(d); n++; } // after an error, the rest can be tried again
+      ls.del('draft'); if ($('#magic')) $('#magic').value = '';
+      close(); await refresh({ force: true });
+      toast(`Added ${n} idea${n === 1 ? '' : 's'}`);
+    });
+  });
+}
 function reviewIdeas(drafts) {
   let n = 0, posted = 0;
   const show = () => {
@@ -1640,7 +1671,7 @@ function reviewIdeas(drafts) {
       return;
     }
     const d = drafts[n];
-    const sim = similarIdeas(d.title);
+    const sim = d.exists ? S.ideas.filter(i => i.title === d.exists) : similarIdeas(d.title);
     const say = () => speak(`Idea ${n + 1} of ${drafts.length}. ${d.title}. ${d.description || ''}${d.needs?.length ? ` We would need: ${d.needs.map(x => x.item).join(', ')}.` : ''}${sim.length ? ` Similar to ${sim[0].title}, which is already there.` : ''}`);
     sheet(`
       <div class="review">
@@ -2461,11 +2492,12 @@ document.addEventListener('click', async e => {
       const text = $('#magic').value.trim();
       if (!text) return toast('Talk, type or paste a link first', true);
       return busy(t, 'Reading…', async () => {
-        const isLink = /https?:\/\//.test(text);
+        const isLink = text.match(/https?:\/\//g)?.length === 1; // several links = a list of ideas
         if (isLink) return ideaForm(await api('POST', '/api/ai/idea', { text }), { title: 'Check & post' });
         const r = await api('POST', '/api/ai/brainstorm', { text });
         if (!r.ideas.length) throw new Error('No ideas found in that, try again');
         if (r.ideas.length === 1 && !isEasy()) return ideaForm(r.ideas[0], { title: 'Check & post' });
+        if (r.ideas.length > 2 && !isEasy()) return pickIdeas(r.ideas);
         reviewIdeas(r.ideas);
       });
     }

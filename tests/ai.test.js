@@ -197,3 +197,15 @@ test('assistant actions: other shape, known idea, planned at once', async () => 
   const r = onePerThing(validateActions([{ type: 'add_idea', title: 'Movie night' }, { type: 'plan', date: '2026-12-28', slot: 'evening', title: 'Movie night', kind: 'home' }], st));
   assert.deepEqual(r.map(a => [a.type, a.kind]), [['plan', 'downtime']]);
 });
+
+test('a pasted list keeps its links and marks what is there', async () => {
+  const { brainstorm } = await import('../ai.js');
+  const restore = mockGlm({ ideas: [
+    { kind: 'activity', title: 'Falls', link: 'https://a.example/x', exists: 'wasserfall' },
+    { kind: 'culture', title: 'Market', link: 'https://made-up.example/', exists: 'Nothing like that' },
+  ] });
+  try {
+    const r = await brainstorm({ text: '1. Falls\nLink: https://a.example/x\n2. Market https://b.example/y', ideas: [{ title: 'Wasserfall' }] });
+    assert.deepEqual(r.map(i => [i.url, i.exists]), [['https://a.example/x', 'Wasserfall'], [null, null]]);
+  } finally { restore(); }
+});

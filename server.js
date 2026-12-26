@@ -199,7 +199,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   // Ideas
   app.post('/api/ideas', wrap(req => {
     const newId = db.addIdea(req.me.id, req.body);
-    db.vote(newId, req.me.id, 1); // proposer likes their own idea
+    if (req.body.vote !== false) db.vote(newId, req.me.id, 1); // proposer likes their own idea, not a pasted list
     return { id: newId };
   }));
   app.patch('/api/ideas/:id', wrap(req => { db.updateIdea(id(req), req.body); }));
@@ -263,7 +263,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     const text = String(req.body?.text || '').trim();
     if (!text) throw new Error('Say or type something first');
     const st = db.state();
-    return { ideas: await ai.brainstorm({ text, stays: st.stays, ctx: ai.tripContext(st) }) };
+    return { ideas: await ai.brainstorm({ text, stays: st.stays, ideas: st.ideas.filter(i => !i.hidden), ctx: ai.tripContext(st) }) };
   }));
   app.post('/api/ai/bring-from-plan', wrap(async () => {
     const s = db.state();

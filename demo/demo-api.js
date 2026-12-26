@@ -346,7 +346,7 @@
     ['POST', /^\/api\/ideas$/, (b) => {
       if (!b.title) throw err('title required');
       const id = ++st.seq; st.ideas.push({ id, kind: 'activity', dogs: 'unknown', weather: 'any', archived: 0, created_by: 1, ...clean(b) });
-      st.votes.push({ idea_id: id, member_id: 1, value: 1, star: 0 });
+      if (b?.vote !== false) st.votes.push({ idea_id: id, member_id: 1, value: 1, star: 0 });
       for (const n of b.needs || []) if (n?.item) st.bring.push({ id: ++st.seq, item: n.item, qty: n.qty || null, category: n.category || 'other', assignee_id: null, done: 0, note: null, idea_id: id });
       return { id };
     }],
