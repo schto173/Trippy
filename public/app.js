@@ -2005,7 +2005,7 @@ async function aiSheet() {
     <div id="ai-box"></div>
     <details class="idetails" style="margin:0.9rem 0"><summary>${icon('list')} Using the Claude or ChatGPT app?</summary><div class="dtext">These need the link once as a connector:<br>
       <b>Claude:</b> Customize → Connectors → Add custom connector, paste the link, no sign in.<br>
-      <b>ChatGPT:</b> on the website, turn on Developer mode in the settings, then create an app with the link, no authentication.<br>
+      <b>ChatGPT:</b> on a computer, open chatgpt.com/plugins → + → Add custom MCP server. Paste the link as Server URL, No authentication, Create as a plugin, then install it. In a chat, type @ and pick it.<br>
       <b>Doesn't work?</b> Ask your AI for a list and paste it under Ideas.</div></details>
     <button class="btn ghost block" id="ai-new">Make a new link</button>
     <p class="muted">Voting stays with you. An AI can only plan ideas that at least 2 of you like. The link is only for you, don't share it.</p>`, el => {
