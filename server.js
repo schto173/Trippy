@@ -1,4 +1,4 @@
-import { workOutQueue } from './workout.js';
+import { workOutQueue, slotQueue } from './workout.js';
 import { isMapsLink } from './public/places.js';
 import { groundRecipe } from './recipes.js';
 import { geocode, locate, repairPins } from './locate.js';
@@ -78,7 +78,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   const findPhotos = photos ? photoQueue(db, () => notify()) : () => {};
   const findStarts = routes ? startQueue(db, () => notify()) : () => {};
   const fillCards = routes ? workOutQueue(db, () => { ping(); }) : () => {};
-  const background = () => { findStarts(); findPhotos(); fillCards(); };
+  const sortTimes = routes ? slotQueue(db, () => { ping(); }) : () => {};
+  const background = () => { findStarts(); findPhotos(); fillCards(); sortTimes(); };
   background(); // whatever is still missing
   const voice = voiceDir ? startVoice(voiceDir, { onReady: () => ping() }) : null;
   app.locals.stopVoice = () => voice?.stop();

@@ -556,3 +556,40 @@ html.easy .accept { min-height: 4.5rem; font-size: 1.5rem; }
 .installask { text-align: center; padding: 0.4rem 0 0.6rem; } 
 .installask h2 { padding: 0; margin: 0.7rem 0 0.2rem; text-align: center; }
 .join .logo { display: block; margin: 0 auto 0.6rem; }
+
+/* Planning: the tray of ideas, and where they fit */
+.label { font-weight: 700; font-size: 0.9rem; margin: 0.75rem 0 0.3rem; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0.1rem 0 0.4rem; }
+.chip .ic { width: 1.1rem; height: 1.1rem; }
+.chip.off:not(.on) { opacity: .55; }
+.likes { display: inline-flex; align-items: center; gap: 0.2rem; font-weight: 800; color: var(--muted); font-size: 0.95rem; flex: none; }
+.likes .ic { width: 1.05rem; height: 1.05rem; } .likes i { font-style: normal; display: inline-flex; align-items: center; gap: 0.1rem; margin-left: 0.25rem; color: var(--red); }
+.likes.hot { color: var(--ok); }
+.irow.off { opacity: .6; }
+#p-own { margin: 0.3rem 0 0.6rem; } #p-own input { flex: 1; min-width: 0; }
+.tray { position: fixed; z-index: 30; left: 0; right: 0; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(20,34,79,.10); transition: transform .18s; border-radius: 1rem 1rem 0 0; }
+.trayhead { width: 100%; max-width: 46rem; margin: 0 auto; display: flex; align-items: center; gap: 0.45rem; min-height: 2.6rem; padding: 0 0.9rem; font-size: 0.92rem; text-align: left; }
+.trayhead .count { background: var(--tint); color: var(--brand); border-radius: 99px; padding: 0 0.5rem; font-weight: 800; font-size: 0.82rem; }
+.trayhead .muted { font-size: 0.82rem; text-align: right; white-space: nowrap; } .trayhead .ic { width: 1.2rem; height: 1.2rem; color: var(--muted); }
+.traylist { display: flex; gap: 0.5rem; overflow-x: auto; padding: 0 0.9rem 0.65rem; scrollbar-width: none; touch-action: pan-x; overscroll-behavior: contain; max-width: 46rem; margin: 0 auto; }
+.traylist::-webkit-scrollbar { display: none; }
+.tcard { touch-action: pan-x; flex: 0 0 9.4rem; min-height: 4.4rem; display: flex; flex-direction: column; justify-content: space-between; gap: 0.3rem; text-align: left; padding: 0.5rem 0.6rem; border-radius: 0.75rem; background: var(--bg); border: 1.5px solid var(--line); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.tcard b { font-size: 0.88rem; line-height: 1.2; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tcard .foot { display: flex; justify-content: space-between; align-items: center; } .tcard .likes { font-size: 0.85rem; }
+.tcard .when { display: inline-flex; gap: 0.15rem; color: var(--brand-2); } .tcard .when .ic { width: 1rem; height: 1rem; }
+.tcard.ghost { position: fixed; z-index: 2000; margin: 0; pointer-events: none; background: var(--paper); border-color: var(--brand); box-shadow: 0 10px 28px rgba(10,25,70,.35); transform: scale(1.03) rotate(-1deg); }
+.tray.placing { padding: 0.6rem 0.9rem; background: var(--accent-soft); } .tray.placing .row { max-width: 46rem; margin: 0 auto; gap: 0.6rem; align-items: center; flex-wrap: nowrap; }
+.tray.placing b, .tray.placing small { display: block; line-height: 1.25; } .tray.placing small { color: var(--muted); font-weight: 600; }
+.tray.placing .tile { flex: none; }
+main:has(.tray:not(.shut)) { padding-bottom: 9rem; } main:has(.tray) { padding-bottom: 4.5rem; } main:has(.tray:not(.shut)) { padding-bottom: 9rem; }
+body:has(.tray.shut) #toast { bottom: calc(var(--tabbar) + 3.6rem + env(safe-area-inset-bottom)); }
+body:has(.tray:not(.shut)) #toast { bottom: calc(var(--tabbar) + 8.2rem + env(safe-area-inset-bottom)); }
+body:has(#sheet-root .backdrop) #toast { bottom: auto; }
+body.moving .tray { transform: translateY(130%); }
+body.moving .slot.fit .slotbox { background: var(--accent-soft); border-radius: 0.8rem; box-shadow: 0 0 0 3px var(--accent-soft); }
+body.moving .slot.nofit:not(:has(.lifted)) { opacity: .4; }
+.free.here { width: 100%; justify-content: center; background: var(--accent-soft); border: 2px solid var(--brand); min-height: 2.9rem; font-weight: 800; }
+.free.here.off { background: none; border: 1.5px dashed var(--line); color: var(--muted); font-weight: 600; min-height: 2.3rem; }
+html.easy .tray { border-top: 2px solid #000; } html.easy .free.here { min-height: 3.75rem; font-size: 1.15rem; border-color: #000; } html.easy .free.here.off { color: #000; }
+html.easy .likes { color: #000; font-size: 1.1rem; } html.easy .irow.off, html.easy .chip.off { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .tray { transition: none; } }

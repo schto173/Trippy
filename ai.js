@@ -1,4 +1,4 @@
-import { IDEA_KINDS, KIND_HELP, planKind } from './public/kinds.js';
+import { IDEA_KINDS, KIND_HELP, SLOT_HELP, cleanSlots, planKind, slotsOf } from './public/kinds.js';
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
 import { tryLocate } from './locate.js';
@@ -179,10 +179,10 @@ Turn the user's link content or note into ONE fully worked-out idea card, so nob
 {"kind":"activity|culture|home|restaurant|food","title":"short, max 6 words","description":"one or two helpful sentences in English: what it is and why it's nice",
 "details":"the worked-out part, see below (plain text, short lines separated by \\n)",
 "place":"the destination exactly as you would type it into Google Maps: name of the business, trailhead car park or sight, then town, e.g. 'Restaurant Adler, Hinterzarten'; no street numbers unless the link or note gave them; never coordinates; null if there is nowhere to go","stay":"exact name of the closest stay from the list, or null",
-"duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow",
+"duration":"e.g. 2-3 h, or null","cost":"e.g. free, ~15 €/person, or null","dogs":"yes|no|unknown","weather":"any|dry|snow","good_for":["parts of the day"],
 "dish":"for food only: the common English name of the dish, e.g. cheese fondue; else null",
 "needs":[{"item":"name","qty":"amount for the whole group, or null","category":"food|gear|dogs|other","each":false}]}
-kind: restaurant = eating out, food = a dish or meal to cook, activity = everything else.
+good_for: ${SLOT_HELP}.
 For food: work out a real recipe for ${people} people. details = "Serves ${people} · about N min" then 4-7 numbered short steps. needs = EVERY ingredient with an amount for ${people} people (up to 15 items), except salt, pepper, oil and water. duration = cooking time. cost = rough total.
 For an activity: details = 3-5 practical lines (how to get there and parking, what to expect, best time, tickets${hasDogs(ctx) ? ', what to watch out for with the dogs' : ''}). needs = at most 4 special shared things that would really be missed (e.g. sledges, board game, raclette grill); usually an empty list. ${NOT_OBVIOUS}
 For a restaurant: details = what to order and whether to book; needs usually empty.
@@ -254,6 +254,7 @@ export async function extractIdea({ url, text, stays = [], ctx = '', people = gr
     duration: ai.duration || null,
     cost: ai.cost || null,
     dogs: ai.kind === 'food' ? 'unknown' : pickEnum(ai.dogs, ['yes', 'no', 'unknown'], 'unknown'), // dogs don't matter for a dish
+    slots: cleanSlots(ai.good_for),
     weather: ai.kind === 'food' ? 'any' : pickEnum(ai.weather, ['any', 'dry', 'snow'], 'any'),
     needs: cleanNeeds(ai.needs),
   }, ai.dish, ctx, people);
@@ -283,7 +284,8 @@ ${have.length ? `Already in the app: ${have.map(t => `"${t}"`).join(', ')}. If a
 Stays:\n${stays.map(s => `- ${s.name}${s.address ? ` (${s.address})` : ''}`).join('\n') || '- (none yet)'}
 Work out each idea fully, as described above (details, needs, duration, cost), unless it comes from a prepared list.
 Kinds: ${KIND_HELP}.
-Reply with JSON only: {"ideas":[{"kind":"activity|culture|home|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","dish":"for food: common English name of the dish, else null","link":"or null","exists":"title or null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
+"good_for": ${SLOT_HELP}.
+Reply with JSON only: {"ideas":[{"kind":"activity|culture|home|restaurant|food","title":"max 6 words","description":"one sentence","details":"see above","place":"destination name as typed into Google Maps with town (never coordinates), or null","stay":"stay name or null","duration":"or null","cost":"or null","dogs":"yes|no|unknown","weather":"any|dry|snow","good_for":["parts of the day"],"dish":"for food: common English name of the dish, else null","link":"or null","exists":"title or null","needs":[{"item":"name","qty":"amount or null","category":"food|gear|dogs|other","each":false}]}]}`,
     text,
   );
   const out = [];
@@ -298,6 +300,7 @@ Reply with JSON only: {"ideas":[{"kind":"activity|culture|home|restaurant|food",
       exists: have.find(t => norm(t) === norm(i.exists)) || null,
       lat: coords?.lat ?? null, lng: coords?.lng ?? null, stay_id: stay?.id ?? null, duration: i.duration || null, cost: i.cost || null,
       dogs: ['yes', 'no', 'unknown'].includes(i.dogs) ? i.dogs : 'unknown', weather: ['any', 'dry', 'snow'].includes(i.weather) ? i.weather : 'any',
+      slots: cleanSlots(i.good_for),
       needs: cleanNeeds(i.needs), dish: i.dish,
     });
   }
@@ -357,19 +360,21 @@ export async function suggestPlan({ date, stays = [], ideas = [], schedule = [],
   const candidates = ideas
     .filter(i => !i.archived && !scheduledIds.has(i.id) && (!stay || i.stay_id == null || i.stay_id === stay.id))
     .slice(0, 15)
-    .map(i => `#${i.id} [${i.kind}] ${i.title} | score ${i.score} | ${i.duration || '?'} | dogs ${i.dogs} | weather ${i.weather}`);
+    .map(i => `#${i.id} [${i.kind}] ${i.title} | score ${i.score} | ${i.duration || '?'} | dogs ${i.dogs} | weather ${i.weather} | good for ${slotsOf(i).join(', ')}`);
   const taken = schedule.filter(s => s.date === date).map(s => `${s.slot}: ${s.title}`);
   const ai = await glmJson(
     `You plan one relaxed day of this trip:\n${ctx}\nPrefer high scores, keep driving short, include downtime.
 Slots: ${SLOTS.join(', ')}. Do not use slots that are already taken. Reply with JSON only:
 {"items":[{"slot":"slot","kind":"activity|downtime|meal","title":"short","idea_id":number or null,"note":"short tip or null"}]}
-breakfast, lunch and dinner are meal slots: kind "meal", title like "Cook: chili", "Picnic lunch" or a restaurant idea. morning, afternoon and evening are for activities or downtime. Max one item per free slot.`,
+breakfast, lunch and dinner are meal slots: kind "meal", title like "Cook: chili", "Picnic lunch" or a restaurant idea. morning, afternoon and evening are for activities or downtime. Max one item per free slot.
+Use an idea only in a part of the day it is good for. Leave a slot out rather than filling it with something that does not fit.`,
     `Date: ${date}\nStay: ${stay?.name || 'unknown'}\nAlready planned:\n${taken.join('\n') || '(nothing)'}\nIdeas:\n${candidates.join('\n') || '(none)'}`,
   );
   const takenSlots = new Set(schedule.filter(s => s.date === date).map(s => s.slot));
   const ideaIds = new Set(ideas.map(i => i.id));
   return (ai.items || [])
     .filter(i => SLOTS.includes(i.slot) && !takenSlots.has(i.slot) && i.title)
+    .filter(i => { const idea = ideas.find(x => x.id === Number(i.idea_id)); return !idea || slotsOf(idea).includes(i.slot); })
     .map(i => ({
       date, slot: i.slot,
       kind: ['activity', 'downtime', 'meal'].includes(i.kind) ? i.kind : 'activity',
@@ -480,7 +485,7 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
     `Today: ${today} (${wd(today)}). The user (${state.members.find(m => m.id === me)?.name}) is on the "${tab}" screen looking at ${day || 'no day'}.`,
     `Trip days: ${days.map(d => `${d} ${wd(d)}`).join('; ')}`,
     `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}`,
-    `Ideas: ${state.ideas.filter(i => !i.archived).map(i => `#${i.id} ${i.title} (${i.kind}, ${i.score} pts)`).join('; ')}`,
+    `Ideas: ${state.ideas.filter(i => !i.archived).map(i => `#${i.id} ${i.title} (${i.kind}, ${i.score} pts, good for ${slotsOf(i).join('/')})`).join('; ')}`,
     `Plan: ${state.schedule.map(x => `#${x.id} ${x.date} ${x.slot}: ${x.title}${x.idea_id ? ` [idea #${x.idea_id}]` : ''}`).join('; ') || 'empty'}`,
     `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''}${b.each ? ' (everyone brings own)' : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
   ].join('\n');
@@ -491,7 +496,7 @@ Actions (JSON objects with "type"):
 - vote {idea_id, value: 1 like | -1 dislike | 0 clear}; star {idea_id} (the user's must-do)
 - claim {bring_id} (user brings it); unclaim {bring_id}; done {bring_id} (packed / bought)
 - add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine}
-- plan {date, slot: breakfast|morning|lunch|afternoon|dinner|evening, idea_id or null, title, kind: activity|meal|downtime} (breakfast, lunch, dinner are meals)
+- plan {date, slot: breakfast|morning|lunch|afternoon|dinner|evening, idea_id or null, title, kind: activity|meal|downtime} (breakfast, lunch, dinner are meals; if the user names no time, use a free part of the day the idea is good for)
 - move {schedule_id, date?, slot?}; remove {schedule_id}
 - add_idea {title, description, kind: activity|culture|home|restaurant|food} (${KIND_HELP})
 - read {what: day|next|ideas|bring, date?}; navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, date?}
@@ -561,4 +566,12 @@ export async function starterIdeas({ stays = [], ctx = '' }) {
     ctx, stays,
     text: `Suggest 6 varied, well-known ideas for this trip: 1-2 activities near each stay that fit the season and the group, one dish to cook together, one local restaurant or regional food experience. Use real places.`,
   });
+}
+
+/** Which parts of the day ideas are good for. -> Map(id -> ['morning', …]) */
+export async function sortSlots(ideas) {
+  const ai = await glmJson(`Say for every idea of a trip in which parts of the day it makes sense: ${SLOT_HELP}.
+Reply with JSON only: {"ideas":[{"id":1,"good_for":["morning","afternoon"]}]}`,
+    ideas.map(i => `#${i.id} [${i.kind}] ${i.title}${i.duration ? ` | takes ${i.duration}` : ''}${i.description ? ` | ${String(i.description).slice(0, 200)}` : ''}${i.details ? ` | ${String(i.details).replace(/\s+/g, ' ').slice(0, 300)}` : ''}`).join('\n'));
+  return new Map((ai.ideas || []).map(x => [Number(String(x?.id).replace('#', '')), cleanSlots(x?.good_for)]).filter(([, s]) => s));
 }

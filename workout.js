@@ -1,5 +1,5 @@
 import { IDEA_KINDS, KIND_HELP } from './public/kinds.js';
-import { glmJson, tidyDetails, cleanNeeds, tripContext, groupSize, aiEnabled } from './ai.js';
+import { glmJson, tidyDetails, cleanNeeds, tripContext, groupSize, aiEnabled, sortSlots } from './ai.js';
 import { tryLocate } from './locate.js';
 import { groundRecipe } from './recipes.js';
 import { isCoords } from './public/places.js';
@@ -58,5 +58,25 @@ export function workOutQueue(db, onChange, work = workOut) {
         }
       }
     } finally { running = false; }
+  };
+}
+
+/** Sorts ideas into parts of the day, 20 at a time, if nobody did yet. Until then the app guesses (kinds.js). */
+export function slotQueue(db, onChange, sort = sortSlots) {
+  let running = false, pause = 0;
+  return async function run() {
+    if (running || Date.now() < pause || (sort === sortSlots && !aiEnabled())) return;
+    running = true;
+    const asked = new Set();
+    try {
+      for (;;) {
+        const todo = db.state().ideas.filter(i => !i.slots && !i.hidden && !i.archived && !asked.has(i.id)).slice(0, 20);
+        if (!todo.length) break;
+        const found = await sort(todo);
+        for (const i of todo) { asked.add(i.id); if (found.has(i.id)) db.setSlots(i.id, found.get(i.id)); }
+        if (found.size) onChange();
+      }
+    } catch (e) { pause = Date.now() + 10 * 60_000; console.warn('ideas not sorted by time of day:', e.message); }
+    finally { running = false; }
   };
 }

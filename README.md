@@ -25,7 +25,7 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 **Plan**
 - Every day has a fixed rhythm: **Breakfast · Morning · Lunch · Afternoon · Dinner · Evening**. Empty slots stay visible and have **Fill**, with top ideas or simple options (cook, eat out, picnic, chill, skip).
 - Weather per day and slot (sunny / cloudy / rain / snow) from Open-Meteo, a free service that needs no key.
-- Quiet tips: rain on an outdoor plan with a one-tap swap, an activity near the wrong stay, no dogs allowed (only if you bring dogs), missing things, empty slots. The AI also checks the whole plan 30 s after the last change.
+- Quiet tips: rain on an outdoor plan with a one-tap swap, an activity near the wrong stay, no dogs allowed (only if you bring dogs), missing things. The AI also checks the whole plan 30 s after the last change.
 
 **Bring**: My list (tick off) · Still needed, per activity (I'll bring it) · Only if we do it · Everyone.
 
@@ -63,6 +63,12 @@ Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and
 
 ### Stay links
 On the **Map** tab, anyone can add links to a stay (booking page, house rules). Airbnb links are read for the listing name; other links show the website.
+
+### Getting ideas into the plan
+Every idea knows which parts of the day it is **good for** (breakfast to evening). The AI sets it, you can change it under **Edit → Good for**.
+- The tray under the day lists the open ideas for that day, best liked first. Pull one up into the day: parts that fit light up. Or tap it, then tap the spot.
+- **+ Add** on a part of the day lists everything that fits there, one tap to plan it; the rest is below under *Better at another time*.
+- **Put in plan** on an idea opens the first day that has room for it.
 
 ### Moving things in the plan
 Hold an entry and drag it to another place in the day, or onto a day at the top. In easy view, open it and use **Earlier** / **Later**.

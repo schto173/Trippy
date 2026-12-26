@@ -1,3 +1,4 @@
+import { cleanSlots } from './public/kinds.js';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { komootRoute } from './public/komoot.js';
@@ -36,13 +37,14 @@ CREATE TABLE IF NOT EXISTS bring (
   assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
 );`;
 
-const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'source_url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather'];
+const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'source_url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather', 'slots'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id', 'each'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
 
 /** Komoot and Google Maps links go to their own fields, wherever they were typed. */
 const sortLinks = d => {
+  if (d.slots !== undefined) d.slots = cleanSlots(d.slots)?.join() ?? null;
   if (isMapsLink(d.url)) { d.maps_url ||= d.url; d.url = null; }
   const pin = d.maps_url && parseCoordsFromUrl(d.maps_url);
   if (pin) Object.assign(d, { lat: pin.lat, lng: pin.lng });
@@ -104,6 +106,8 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
   // the AI link: empty = made from the join token (aiapi.js), filled once the person asked for a new one
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'ai_key')) db.exec('ALTER TABLE members ADD COLUMN ai_key TEXT');
+  // parts of the day an idea is good for, as "morning,afternoon"; empty = not sorted yet
+  if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'slots')) db.exec('ALTER TABLE ideas ADD COLUMN slots TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   for (const [col, type] of [['stay_id', 'INTEGER'], ['auto', 'TEXT'], ['pos', 'INTEGER']]) if (!db.prepare('PRAGMA table_info(schedule)').all().some(c => c.name === col)) db.exec(`ALTER TABLE schedule ADD COLUMN ${col} ${type}`);
@@ -283,6 +287,8 @@ export function openDb(path = ':memory:') {
         ...(p && (!old.parking || old.parking_auto) && { parking: p.name, parking_lat: p.lat, parking_lng: p.lng, parking_auto: 1 }),
       });
     },
+    /** What the AI thinks; never over what somebody chose meanwhile. */
+    setSlots: (id, slots) => db.prepare('UPDATE ideas SET slots = ? WHERE id = ? AND slots IS NULL').run(cleanSlots(slots)?.join() ?? null, id),
     setPin: (id, p) => update('ideas', id, { lat: p?.lat ?? null, lng: p?.lng ?? null }),
     requestPhoto: id => update('ideas', id, { image_url: 'wanted', image_page: null, image_credit: null }),
     /** Result of the photo search; null means nothing fitted. */
@@ -395,6 +401,7 @@ export function openDb(path = ':memory:') {
         FROM ideas i LEFT JOIN votes v ON v.idea_id = i.id
         GROUP BY i.id ORDER BY i.archived, score DESC, i.id DESC`).all();
       const votes = db.prepare('SELECT idea_id, member_id, value, star FROM votes WHERE value != 0 OR star = 1').all();
+      for (const i of ideas) i.slots = cleanSlots(i.slots);
       for (const i of ideas) i.votes = votes.filter(v => v.idea_id === i.id).map(({ member_id, value, star }) => ({ member_id, value, star }));
       return {
         trip_name: db.prepare('SELECT value FROM settings WHERE key = ?').get('trip_name').value,

@@ -5,14 +5,13 @@
 // The first key is made from the person's join token, but cannot be turned back into it; "Make a new link" replaces it by a
 // random one. With it an AI can add and plan as that person, never sign in, delete what others added, change the stays or do admin things.
 import crypto from 'node:crypto';
-import { IDEA_KINDS, KIND_HELP, planKind } from './public/kinds.js';
+import { IDEA_KINDS, KIND_HELP, DAY_SLOTS as SLOTS, SLOT_HELP, cleanSlots, planKind, slotsOf } from './public/kinds.js';
 import { isMapsLink } from './public/places.js';
 import { tryLocate } from './locate.js';
 
 export const aiKey = token => crypto.createHash('sha256').update(`trippy-ai:${token}`).digest('hex').slice(0, 32);
 /** The current key of a person ({ token, ai_key }). */
 export const keyOf = m => m.ai_key || aiKey(m.token);
-const SLOTS = ['breakfast', 'morning', 'lunch', 'afternoon', 'dinner', 'evening'];
 const LIKES = 2; // so many people must like an idea before an AI may plan it
 
 const fail = (msg, status = 400) => { throw Object.assign(new Error(msg), { status }); };
@@ -34,6 +33,7 @@ const IDEA = {
   duration: S('e.g. "2-3 h"'), cost: S('e.g. "free" or "7 € per person"'),
   dogs: S('Are dogs allowed?', { enum: ['yes', 'no', 'unknown'] }),
   weather: S('dry = no fun in the rain, snow = needs snow', { enum: ['any', 'dry', 'snow'] }),
+  good_for: { type: 'array', items: { type: 'string', enum: SLOTS }, description: SLOT_HELP },
   url: S('Web page about it'), maps_url: S('Google Maps link, if you have a real one'),
 };
 const NEED = obj({
@@ -52,8 +52,8 @@ export const TOOLS = [
     description: 'Correct or complete an idea that this person added. The title is fixed once somebody voted.' },
   { name: 'delete_idea', title: 'Delete an own idea', destructive: true, input: obj({ idea_id: I('From get_trip') }, ['idea_id']),
     description: 'Undo: delete an idea that this person added, as long as nobody else voted on it and it is not planned.' },
-  { name: 'plan_idea', title: 'Put an idea in the plan', input: obj({ idea_id: I('From get_trip'), date: S('YYYY-MM-DD, within the trip'), slot: S('Part of the day', { enum: SLOTS }), note: S('Short note, e.g. "table at 19:00"') }, ['idea_id', 'date', 'slot']),
-    description: `Put an idea into the day plan. Only works for ideas marked can_be_planned: at least ${LIKES} people like it, and more like it than not. If it is refused, tell the person that the group should vote first; do not vote to get around it. This limit is only for AIs: people can plan anything in the app, so entries with fewer likes are fine and stay.` },
+  { name: 'plan_idea', title: 'Put an idea in the plan', input: obj({ idea_id: I('From get_trip'), date: S('YYYY-MM-DD, within the trip'), slot: S('Part of the day', { enum: SLOTS }), note: S('Short note, e.g. "table at 19:00"'), other_time: { type: 'boolean', description: 'true = plan it although this is not a usual time for it. Only if the person asked for exactly this time' } }, ['idea_id', 'date', 'slot']),
+    description: `Put an idea into the day plan, in a part of the day it is good_for. Only works for ideas marked can_be_planned: at least ${LIKES} people like it, and more like it than not. If it is refused, tell the person that the group should vote first; do not vote to get around it. This limit is only for AIs: people can plan anything in the app, so entries with fewer likes are fine and stay.` },
   { name: 'move_plan', title: 'Move a plan entry', input: obj({ plan_id: I('From get_trip'), date: S('YYYY-MM-DD'), slot: S('Part of the day', { enum: SLOTS }) }, ['plan_id', 'date', 'slot']),
     description: 'Move an entry of the day plan. This is the plan of the whole group: only when the person asks for this change.' },
   { name: 'remove_from_plan', title: 'Take an entry off the plan', destructive: true, input: obj({ plan_id: I('From get_trip') }, ['plan_id']),
@@ -88,6 +88,7 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
     if (a.kind !== undefined) out.kind = oneOf(a.kind, IDEA_KINDS, 'activity', 'kind');
     if (a.dogs !== undefined) out.dogs = oneOf(a.dogs, ['yes', 'no', 'unknown'], 'unknown', 'dogs');
     if (a.weather !== undefined) out.weather = oneOf(a.weather, ['any', 'dry', 'snow'], 'any', 'weather');
+    if (a.good_for !== undefined) out.slots = cleanSlots(a.good_for) || fail(`good_for must be a list of: ${SLOTS.join(', ')}`);
     if (a.url !== undefined) out.url = web(a.url);
     if (a.maps_url !== undefined) { out.maps_url = web(a.maps_url); if (out.maps_url && !isMapsLink(out.maps_url)) fail('maps_url must be a Google Maps link'); }
     if (a.stay) out.stay_id = (st.stays.find(s => norm(s.name) === norm(a.stay)) || fail(`No stay is called "${a.stay}". There are: ${st.stays.map(s => s.name).join(', ')}`)).id;
@@ -124,7 +125,7 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
         members: st.members.map(m => m.name), weather: await weather(st.stays).catch(() => ({})),
         stays: st.stays.map(s => ({ name: s.name, address: s.address, from: s.start_date, to: s.end_date })),
         ideas: visible(st).map(i => ({
-          id: i.id, title: i.title, kind: i.kind, place: i.place, stay: stay(i.stay_id), duration: i.duration, cost: i.cost, dogs: i.dogs === 'unknown' ? null : i.dogs, weather: i.weather === 'any' ? null : i.weather, added_by: name(i.created_by),
+          id: i.id, title: i.title, kind: i.kind, place: i.place, stay: stay(i.stay_id), duration: i.duration, cost: i.cost, dogs: i.dogs === 'unknown' ? null : i.dogs, weather: i.weather === 'any' ? null : i.weather, good_for: slotsOf(i), added_by: name(i.created_by),
           liked_by: i.votes.filter(v => v.value > 0 || v.star).map(v => name(v.member_id)), disliked_by: i.votes.filter(v => v.value < 0).map(v => name(v.member_id)), can_be_planned: plannable(i),
         })),
         plan: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)).map(x => ({ id: x.id, date: x.date, slot: x.slot, title: x.title, idea_id: visible(st).some(i => i.id === x.idea_id) ? x.idea_id : null, ...(x.auto ? { fixed: true } : { note: x.note }) })),
@@ -177,6 +178,7 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
     plan_idea(me, a = {}) {
       const st = db.state(), i = ideaOf(st, a.idea_id), w = when(st, a), { up, down } = likes(i);
       if (!plannable(i)) fail(`"${i.title}" cannot be planned yet: ${up} like it, ${down} don't. At least ${LIKES} people must like it, and more than don't. Ask the group to vote in the app first`, 409);
+      if (!slotsOf(i).includes(w.slot) && a.other_time !== true) fail(`"${i.title}" is good for ${slotsOf(i).join(', ')}, not for ${w.slot}. Choose one of those, or set other_time if the person asked for exactly this`, 409);
       const twice = st.schedule.find(x => x.idea_id === i.id && x.date === w.date && x.slot === w.slot);
       if (twice) return { plan_id: twice.id, already_planned: true };
       const title = i.kind === 'food' && !/^cook/i.test(i.title) ? `Cook: ${i.title}` : i.title;

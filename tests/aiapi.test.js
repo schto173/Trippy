@@ -53,6 +53,7 @@ test('only ideas the group likes can be planned', async () => {
     const no = await s.post('plan_idea', at); assert.equal(no.status, 409); assert.match(no.body.error, /vote/);
     s.db.vote(id, s.tom.id, 1); assert.equal((await s.post('plan_idea', at)).status, 409, 'one like is not enough');
     s.db.vote(id, s.ann.id, 1); s.db.vote(id, s.bob.id, -1);
+    assert.equal((await s.post('plan_idea', { ...at, slot: 'breakfast' })).status, 409, 'a sauna is no breakfast');
     const yes = await s.post('plan_idea', at); assert.equal(yes.status, 200);
     assert.equal((await s.post('plan_idea', at)).body.already_planned, true);
     assert.equal((await s.post('plan_idea', { ...at, date: '2027-02-01' })).status, 400);
