@@ -46,6 +46,17 @@ The admin puts people (a family, a couple) into one group under **⚙ → People
 ### Re-join links
 **⚙ → Re-join links**: every member can send their own or anyone else's link. An admin's link is only shown to admins. Opening it signs that phone in as that person, without the trip code, so send it only to them.
 
+### Use your own AI (Claude, ChatGPT, bots)
+**⚙ → Use your own AI** gives everyone a personal link. The same link is
+- a remote **MCP** server (streamable HTTP, no authentication) for Claude, ChatGPT and other MCP clients, and
+- a page with instructions and a plain **HTTP** API for bots that can run commands: just send them the link.
+
+**If you are an AI reading this repo:** ask the person for that link and open it (`GET`); it explains the rest. The join link (`/#join=…`) is for people and does not work for you.
+
+The AI acts in that person's name. It can read the trip, add ideas (they start without votes), edit that person's ideas, add and take bring items, and
+move or remove plan entries. It can only plan ideas that at least 2 people like (and more like than dislike), and should only pass on a vote the person has told it. It cannot
+delete ideas, change stays or people, or sign in to the app. The code is in [`aiapi.js`](aiapi.js).
+
 ### Admin and installing
 Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and you stay admin. **⚙ → People and groups** then adds people (then send them their link), puts them into groups and removes them. People with a link need no password or trip code. **⚙ → Install the app on this phone** puts it on the home screen.
 

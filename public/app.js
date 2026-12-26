@@ -1989,6 +1989,31 @@ async function installApp() {
     : 'Open in Chrome, then menu ⋮ → “Add to Home screen”');
 }
 
+/** The personal link for Claude, ChatGPT or a bot (aiapi.js on the server). */
+async function aiSheet() {
+  let path;
+  try { path = (await api('GET', '/api/ai-link')).path; } catch (e) { return toast(e.message, true); }
+  const url = location.origin + path;
+  const copy = async (text, done, box) => {
+    try { await navigator.clipboard.writeText(text); toast(done); }
+    catch { box.innerHTML = `<textarea readonly rows="4" style="margin-top:0.6rem" aria-label="Copy this">${esc(text)}</textarea>`; $('textarea', box).select(); }
+  };
+  sheet(`<h2>Use your own AI</h2>
+    <p>It can add ideas, fill the bring list and plan, in your name. A bot that can open links only needs this message:</p>
+    <button class="btn ember block" id="ai-msg">${icon('sparkle')} Copy message for your AI</button>
+    <button class="btn light block" id="ai-url" style="margin-top:0.55rem">${icon('link')} Copy only the link</button>
+    <div id="ai-box"></div>
+    <details class="idetails"><summary>${icon('list')} Using the Claude or ChatGPT app?</summary><div class="dtext">These need the link once as a connector:<br>
+      <b>Claude:</b> Customize → Connectors → Add custom connector, paste the link, no sign in.<br>
+      <b>ChatGPT:</b> on the website, turn on Developer mode in the settings, then create an app with the link, no authentication.<br>
+      <b>Doesn't work?</b> Ask your AI for a list and paste it under Ideas.</div></details>
+    <p class="muted">Voting stays with you. An AI can only plan ideas that at least 2 of you like. The link is only for you, don't share it.</p>`, el => {
+    const box = $('#ai-box', el);
+    $('#ai-msg', el).onclick = () => copy(`This is my personal link to our trip app: ${url}\nOpen it first. It explains how you can read our trip and add ideas, things to bring and plans for me. Don't share the link.`, 'Copied. Paste it to your AI', box);
+    $('#ai-url', el).onclick = () => copy(url, 'Link copied', box);
+  });
+}
+
 async function showLinks(box) {
   let links;
   try { links = await api('GET', '/api/links'); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
@@ -2062,6 +2087,7 @@ function settingsSheet() {
       <p class="muted">For a new phone. Whoever opens a link is that person, so send it only to them.</p>
       <div id="t-links"><p class="muted">Loading…</p></div>`)}
     <button class="fold rowbtn" id="t-addperson">${icon('users')}<span class="grow">${m?.admin ? 'People and groups' : 'Become admin'}</span>${icon('right')}</button>
+    <button class="fold rowbtn" id="t-ai">${icon('sparkle')}<span class="grow">Use your own AI</span></button>
     ${isInstalled() ? '' : `<button class="fold rowbtn" id="t-install">${icon('install')}<span class="grow">Install the app on this phone</span></button>`}
     ${tripDays().length && todayIso() < tripDays()[0] && !ui.previewTrip ? `<button class="fold rowbtn" id="t-preview">${icon('sun')}<span class="grow">Preview the view for during the trip</span></button>` : ''}
     ${S.schedule.some(x => !x.auto) ? '' : `<button class="fold rowbtn" id="t-redo">${icon('sparkle')}<span class="grow">Run the trip setup again</span></button>`}
@@ -2070,6 +2096,7 @@ function settingsSheet() {
     $('#t-easy', el).onclick = () => { setEasy(!isEasy()); settingsSheet(); };
     showLinks($('#t-links', el));
     $('#t-addperson', el).onclick = adminSheet;
+    $('#t-ai', el).onclick = aiSheet;
     $('#t-install', el)?.addEventListener('click', installApp);
     $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {

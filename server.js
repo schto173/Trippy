@@ -15,6 +15,7 @@ import { tripWeather } from './weather.js';
 import { photoQueue } from './images.js';
 import { startQueue } from './routes.js';
 import { startVoice } from './voice.js';
+import { aiApi, aiKey } from './aiapi.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -99,6 +100,9 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   });
   app.locals.closeLive = () => { clearTimeout(tipsTimer); for (const c of clients) c.end(); clients.clear(); };
 
+  // People's own AI, by their personal link (aiapi.js)
+  app.use('/ai', aiApi({ db, changed: () => { notify(); background(); }, weather: stays => (process.env.WEATHER === 'off' ? Promise.resolve({}) : tripWeather(stays)) }));
+
   // Everything below needs a token
   app.use('/api', (req, res, next) => {
     const me = db.memberByToken(req.get('x-token'));
@@ -117,6 +121,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.put('/api/me', wrap(req => { db.setEmoji(req.me.id, req.body?.emoji); notify(); }));
   // an admin's link would hand out admin rights, so only they and other admins see it
   app.get('/api/links', wrap(req => db.links().filter(m => req.me.admin || !m.admin || m.id === req.me.id).map(({ admin, ...m }) => m)));
+
+  app.get('/api/ai-link', wrap(req => ({ path: `/ai/${aiKey(req.me.token)}` }))); // only ever your own
 
   // whoever knows the admin password adds people; they get in by their link
   const digest = v => crypto.createHash('sha256').update(String(v)).digest();
