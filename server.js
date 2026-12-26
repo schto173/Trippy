@@ -237,6 +237,7 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.post('/api/ideas/:id/show', wrap(req => { db.showIdea(id(req)); }));
   app.post('/api/schedule/:id/move', wrap(req => { db.moveSchedule(id(req), req.body || {}); }));
   app.delete('/api/schedule/:id', wrap(req => { db.deleteSchedule(id(req)); }));
+  app.post('/api/schedule/:id/restore', wrap(req => { db.restoreSchedule(id(req)); }));
 
   // Bring list
   app.post('/api/bring', wrap(req => {

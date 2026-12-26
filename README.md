@@ -71,7 +71,7 @@ Every idea knows which parts of the day it is **good for** (breakfast to evening
 - **Put in plan** on an idea opens the first day that has room for it.
 
 ### Moving things in the plan
-Hold an entry and drag it to another place in the day, or onto a day at the top. In easy view, open it and use **Earlier** / **Later**.
+Hold an entry and drag it to another place in the day, or onto a day at the top. Drop it on the bin at the bottom to take it off the plan (with Undo). In easy view, open it and use **Earlier** / **Later**.
 
 ### Check-in and check-out
 Every stay has a **Check-in** and a **Check-out** in the plan, on its dates. They can't be deleted, only moved to another part of the day. The map uses them: old place until check-out, new place from check-in.

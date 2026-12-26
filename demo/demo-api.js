@@ -373,7 +373,8 @@
       Object.assign(find(st.schedule, id), { slot: b.slot, date: b.date, pos: null });
       (b.order || []).forEach((n, k) => { find(st.schedule, n).pos = k; });
     }],
-    ['DELETE', /^\/api\/schedule\/(\d+)$/, (b, id) => { st.schedule = st.schedule.filter(x => x.id !== id); }],
+    ['DELETE', /^\/api\/schedule\/(\d+)$/, (b, id) => { st.gone = st.schedule.find(x => x.id === id); st.schedule = st.schedule.filter(x => x.id !== id); }],
+    ['POST', /^\/api\/schedule\/(\d+)\/restore$/, () => { if (st.gone) st.schedule.push(st.gone); st.gone = null; }],
     ['POST', /^\/api\/bring$/, (b) => ({ ids: (Array.isArray(b.items) ? b.items : [b]).map(i => { const id = ++st.seq; st.bring.push({ id, qty: null, category: 'other', assignee_id: null, done: 0, note: null, idea_id: null, ...clean(i), done: i.done ? 1 : 0 }); return id; }) })],
     ['POST', /^\/api\/bring\/(\d+)\/claim$/, (b, id) => {
       const x = find(st.bring, id);

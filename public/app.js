@@ -840,6 +840,8 @@ function moveItem(x, { date = x.date, slot, order }) {
   }, () => api('POST', `/api/schedule/${x.id}/move`, p), p === from ? 'Moved back' : `${x.title}: ${p.date !== from.date ? `${fmtDay(p.date)}, ` : ''}${SLOTS[slotIdx(p.slot)].label.toLowerCase()}`, p === from ? null : () => put(from));
   return put({ date, slot, order });
 }
+/** Off the plan, with Undo. */
+const takeOff = x => quick(() => { S.schedule = S.schedule.filter(y => y.id !== x.id); }, () => api('DELETE', `/api/schedule/${x.id}`), `Removed: ${x.title}`, () => act(() => api('POST', `/api/schedule/${x.id}/restore`), 'It is back').catch(() => {}));
 /** One step up or down the day, for easy view where dragging is hard. */
 function nudge(x, dir) {
   const own = slotItems(x.date, x.slot).map(y => y.id), k = own.indexOf(x.id);
@@ -864,11 +866,14 @@ function startDrag(el, p, { x = null, idea = null }) {
   if (good) card.querySelectorAll('.slot').forEach(sl => sl.classList.add(good.includes(sl.dataset.slot) ? 'fit' : 'nofit'));
   document.body.classList.add('moving');
   navigator.vibrate?.(25);
-  dragging = { x, idea, el: spot, ghost, card, dx: p.clientX - r.left, dy: p.clientY - r.top, px: p.clientX, py: p.clientY, y0: p.clientY, day: null };
+  // the tab bar becomes the bin; check-in and check-out always stay
+  const bin = x && !x.auto ? document.createElement('div') : null;
+  if (bin) { bin.className = 'bin'; bin.innerHTML = `${icon('trash')} Drop here to remove`; document.body.append(bin); }
+  dragging = { x, idea, bin, el: spot, ghost, card, dx: p.clientX - r.left, dy: p.clientY - r.top, px: p.clientX, py: p.clientY, y0: p.clientY, day: null };
   const loop = () => {
     if (!dragging) return;
     const v = dragging.py < 130 ? -(130 - dragging.py) / 8 : dragging.py > innerHeight - 140 && !(idea && !dragging.away) ? (dragging.py - innerHeight + 140) / 8 : 0;
-    if (v) { window.scrollBy(0, v); placeDrag(); }
+    if (v && !dragging.trash) { window.scrollBy(0, v); placeDrag(); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
@@ -886,16 +891,18 @@ function placeDrag() {
     const over = d.away && y < innerHeight - ($('.tabbar')?.offsetHeight || 0) && y > d.card.getBoundingClientRect().top;
     if (d.day || !over) return d.el.remove();
   }
-  if (d.day) return;
+  const trash = !!d.bin && y > innerHeight - d.bin.offsetHeight;
+  if (trash !== !!d.trash) { d.trash = trash; d.bin.classList.toggle('drop', trash); d.ghost.classList.toggle('out', trash); d.el.classList.toggle('leaving', trash); if (trash) navigator.vibrate?.(15); }
+  if (d.day || trash) return;
   const rows = [...d.card.querySelectorAll('.slot')];
   const row = rows.find(s => y < s.getBoundingClientRect().bottom) || rows.at(-1), box = $('.slotbox', row);
   const before = [...box.querySelectorAll('.item:not(.lifted)')].find(i => { const r = i.getBoundingClientRect(); return y < r.top + r.height / 2; }) || [...box.children].find(c => !c.classList.contains('item'));
   if (before ? d.el.nextElementSibling !== before || d.el.parentNode !== box : box.lastElementChild !== d.el) box.insertBefore(d.el, before || null);
 }
 function endDrag(ok) {
-  const { x, idea, el, ghost, day } = dragging;
+  const { x, idea, el, ghost, day, bin, trash } = dragging;
   const slot = el.closest('.slot')?.dataset.slot, order = slot ? [...el.parentNode.querySelectorAll('.item')].map(i => Number(i.dataset.openItem) || null) : [];
-  ghost.remove(); day?.classList.remove('drop'); document.body.classList.remove('moving');
+  ghost.remove(); bin?.remove(); day?.classList.remove('drop'); document.body.classList.remove('moving');
   dragging = null;
   // the tap that ends a drag must not open the entry
   const eat = e => { e.stopPropagation(); e.preventDefault(); };
@@ -907,6 +914,7 @@ function endDrag(ok) {
     return planIdea(idea, day ? { date: day.dataset.day, slot: freeSlot(idea, day.dataset.day) || slotsOf(idea)[0] } : { slot, order }).catch(() => render());
   }
   ls.set('dragged', '1');
+  if (ok && trash) return takeOff(x);
   const same = !day && slot === x.slot && order.join() === slotItems(x.date, x.slot).map(y => y.id).join();
   if (!ok || same) return render();
   if (day) return moveItem(x, { date: day.dataset.day, slot: x.slot, order: [...slotItems(day.dataset.day, x.slot).map(y => y.id), x.id] });
@@ -1045,7 +1053,7 @@ function renderPlan(view) {
         </div>`;
       }).join('')}
     </div>
-    ${items.length > 1 && !ls.get('dragged') ? `<p class="muted" style="text-align:center;margin:0 0 0.6rem">Hold an entry to move it, also onto another day</p>` : ''}
+    ${items.length > 1 && !ls.get('dragged') ? `<p class="muted" style="text-align:center;margin:0 0 0.6rem">Hold an entry to move it, or drop it on the bin</p>` : ''}
     ${tipCard()}
     <div class="row">
       ${S.ai && free.length ? `<button class="btn light grow" data-act="suggest-day">${icon('sparkle')} Fill ${free.length === SLOTS.length ? 'the whole day' : `${free.length} empty slot${free.length > 1 ? 's' : ''}`}</button>` : ''}
@@ -1863,8 +1871,7 @@ function scheduleForm(x, toWhere = false) {
     };
     if (toWhere) setTimeout(() => $('#s-where', el).focus(), 50);
     $('#s-del', el).addEventListener('click', async () => {
-      if (!(await ask(`Remove “${x.title}” from the plan?`, 'Remove'))) return;
-      await act(() => api('DELETE', `/api/schedule/${x.id}`), 'Removed'); sheetBack = null; close();
+      sheetBack = null; close(); takeOff(x);
     });
     $('#s-shop', el)?.addEventListener('click', async e => {
       const b = e.currentTarget;

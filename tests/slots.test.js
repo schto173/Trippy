@@ -27,3 +27,17 @@ test('slots: stored, sorted by the AI once, never over a choice', async () => {
   assert.deepEqual([asked.length, asked[0].includes(a), of(b), of(c), pings], [1, false, ['evening'], ['lunch'], 1]);
   db.updateIdea(b, { duration: '1 h' }); assert.deepEqual(of(b), ['evening'], 'other edits keep it');
 });
+
+test('taking an entry off the plan can be undone, with everything behind it', () => {
+  const db = openDb(':memory:'), me = db.join('Tom', '🦊').id;
+  const id = db.addSchedule(me, { date: '2026-12-29', slot: 'lunch', kind: 'meal', title: 'Picnic', note: 'at noon' });
+  const card = db.cardOf(id).id; db.updateIdea(card, { details: 'By the lake' });
+  db.addBring(me, { item: 'Blanket', idea_id: card }); const wine = db.addBring(me, { item: 'Wine', idea_id: card, assignee_id: me });
+  const before = db.state();
+  db.deleteSchedule(id);
+  assert.deepEqual([db.state().schedule.length, db.state().ideas.length, db.state().bring.length], [0, 0, 1]);
+  db.restoreSchedule(id);
+  assert.deepEqual(db.state(), before);
+  assert.equal(db.state().bring.find(b => b.id === wine).idea_id, card);
+  assert.throws(() => db.restoreSchedule(id), /no longer/);
+});

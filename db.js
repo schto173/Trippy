@@ -131,6 +131,7 @@ export function openDb(path = ':memory:') {
     db.prepare(`UPDATE ${table} SET ${keys.map(k => `${k} = ?`).join(',')} WHERE id = ?`).run(...keys.map(k => data[k]), id);
   };
 
+  const removed = new Map(); // plan entries taken off lately, for Undo
   const api = {
     db,
     // members
@@ -371,9 +372,27 @@ export function openDb(path = ':memory:') {
     },
     deleteSchedule(id) {
       if (db.prepare('SELECT auto FROM schedule WHERE id = ?').get(id)?.auto) throw new Error('Check-in and check-out always stay in the plan');
-      const card = api.cardOf(id);
+      const card = api.cardOf(id), row = db.prepare('SELECT * FROM schedule WHERE id = ?').get(id);
+      if (row) {
+        removed.set(Number(id), { row, card: card && db.prepare('SELECT * FROM ideas WHERE id = ?').get(card.id), bring: card ? db.prepare('SELECT * FROM bring WHERE idea_id = ?').all(card.id) : [] });
+        if (removed.size > 50) removed.delete(removed.keys().next().value);
+      }
       db.prepare('DELETE FROM schedule WHERE id = ?').run(id);
       if (card?.hidden && !db.prepare('SELECT 1 FROM schedule WHERE idea_id = ?').get(card.id)) api.deleteIdea(card.id);
+    },
+    /** Undo of deleteSchedule, with everything that went with it. Remembered until the next restart. */
+    restoreSchedule(id) {
+      const old = removed.get(Number(id));
+      if (!old) throw Object.assign(new Error('This can no longer be undone'), { status: 404 });
+      removed.delete(Number(id));
+      if (old.card && !db.prepare('SELECT 1 FROM ideas WHERE id = ?').get(old.card.id)) {
+        insert('ideas', old.card);
+        for (const b of old.bring) {
+          if (db.prepare('SELECT 1 FROM bring WHERE id = ?').get(b.id)) db.prepare('UPDATE bring SET idea_id = ? WHERE id = ?').run(old.card.id, b.id);
+          else insert('bring', b);
+        }
+      }
+      insert('schedule', old.row);
     },
     // bring list
     addBring: (memberId, data) => {

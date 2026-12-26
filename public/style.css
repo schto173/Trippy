@@ -593,3 +593,11 @@ body.moving .slot.nofit:not(:has(.lifted)) { opacity: .4; }
 html.easy .tray { border-top: 2px solid #000; } html.easy .free.here { min-height: 3.75rem; font-size: 1.15rem; border-color: #000; } html.easy .free.here.off { color: #000; }
 html.easy .likes { color: #000; font-size: 1.1rem; } html.easy .irow.off, html.easy .chip.off { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .tray { transition: none; } }
+
+/* The bin while a plan entry is being moved */
+.bin { position: fixed; z-index: 700; left: 0; right: 0; bottom: 0; height: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); display: flex; align-items: center; justify-content: center; gap: 0.5rem; background: #fdeceb; color: var(--red); border-top: 2px dashed var(--red); font-weight: 800; animation: up .15s; }
+.bin .ic { width: 1.6rem; height: 1.6rem; transition: transform .12s; }
+.bin.drop { background: var(--red); color: #fff; } .bin.drop .ic { transform: scale(1.35); }
+.item.ghost.out { transform: translateY(-85%) scale(.8) rotate(-2deg); transition: transform .12s; }
+.item.lifted.leaving { opacity: 0; }
+body:has(.bin) #toast { display: none; }
