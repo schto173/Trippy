@@ -94,3 +94,45 @@ test('MCP: handshake, tools, errors', async () => {
     assert.equal((await fetch(s.base, { headers: { accept: 'text/event-stream' } })).status, 405);
   } finally { s.end(); }
 });
+
+test('overview is short, details on request, empty fields left out', async () => {
+  const s = await start();
+  try {
+    const long = 'Step by step. '.repeat(100), id = s.db.addIdea(s.tom.id, { title: 'Raclette', kind: 'food', details: long, needs: [{ item: 'Cheese', qty: '1 kg' }] });
+    const trip = (await s.post('get_trip', {})).body;
+    assert.ok(!JSON.stringify(trip).includes('Step by step') && !JSON.stringify(trip).includes('null'));
+    assert.equal(trip.ideas[0].can_be_planned, false, 'false is not empty');
+    const d = (await s.post('get_details', { idea_ids: [id] })).body.ideas[0];
+    assert.deepEqual([d.details, d.needs], [long, ['Cheese, 1 kg']]);
+    s.db.addSchedule(s.tom.id, { date: '2026-12-29', slot: 'morning', title: 'Swim', kind: 'activity' });
+    assert.equal((await s.post('get_details', { plan_ids: [s.db.state().schedule.find(x => x.title === 'Swim').id] })).body.plan[0].title, 'Swim');
+    assert.equal((await s.post('get_details', {})).status, 400);
+  } finally { s.end(); }
+});
+
+test('undo: only own ideas that nobody else voted on and that are not planned', async () => {
+  const s = await start();
+  try {
+    const [a, b, c, d] = [s.tom, s.tom, s.ann, s.tom].map((m, n) => s.db.addIdea(m.id, { title: `Idea ${n}` }));
+    s.db.vote(a, s.tom.id, 1); s.db.vote(b, s.ann.id, 1); s.db.addSchedule(s.tom.id, { date: '2026-12-29', slot: 'morning', title: 'Idea 3', idea_id: d });
+    assert.deepEqual([(await s.post('delete_idea', { idea_id: a })).status, (await s.post('delete_idea', { idea_id: b })).status, (await s.post('delete_idea', { idea_id: c })).status, (await s.post('delete_idea', { idea_id: d })).status], [200, 409, 403, 409]);
+  } finally { s.end(); }
+});
+
+test('a new link turns the old one off; the key also works as a header', async () => {
+  const s = await start();
+  try {
+    const h = { 'x-token': s.tom.token, 'content-type': 'application/json' }, link = async () => (await (await fetch(`${s.root}/api/ai-link`, { headers: h })).json()).path;
+    assert.equal(s.root + await link(), s.base, 'links given out before stay valid');
+    const { path } = await (await fetch(`${s.root}/api/ai-link/new`, { method: 'POST', headers: h })).json();
+    assert.equal(await link(), path); assert.notEqual(s.root + path, s.base);
+    assert.equal((await fetch(s.base)).status, 404); assert.equal((await fetch(s.root + path)).status, 200);
+    const key = path.split('/').pop(), auth = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    assert.equal((await (await fetch(`${s.root}/ai/trip`, { headers: auth })).json()).you_act_for, 'Tom');
+    assert.equal((await (await fetch(`${s.root}/ai`, { method: 'POST', headers: auth, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' })).json()).result.tools.length, TOOLS.length);
+    assert.equal((await fetch(`${s.root}/ai`)).status, 401);
+    const others = await (await fetch(`${s.root}/api/links`, { headers: { 'x-token': s.ann.token } })).text();
+    assert.ok(!others.includes(key) && !others.includes('ai_key'));
+    assert.match((await (await fetch(s.root + path)).text()).slice(0, 400), new RegExp(`GET .*${key}/trip`), 'addresses come first');
+  } finally { s.end(); }
+});

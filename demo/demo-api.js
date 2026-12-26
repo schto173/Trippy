@@ -343,6 +343,7 @@
     ['PATCH', /^\/api\/stays\/(\d+)$/, (b, id) => { Object.assign(find(st.stays, id), clean(b)); }],
     ['DELETE', /^\/api\/stays\/(\d+)$/, (b, id) => { st.stays = st.stays.filter(x => x.id !== id); }],
     ['POST', /^\/api\/geocode$/, (b) => geo(b.q || b.place) || { error: 'not found' }],
+    ['POST', /^\/api\/ai-link\/new$/, () => ({ path: '/ai/only-in-the-real-app' })],
     ['GET', /^\/api\/ai-link$/, () => ({ path: '/ai/only-in-the-real-app' })],
     ['POST', /^\/api\/ideas$/, (b) => {
       if (!b.title) throw err('title required');

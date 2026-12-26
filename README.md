@@ -54,8 +54,9 @@ The admin puts people (a family, a couple) into one group under **⚙ → People
 **If you are an AI reading this repo:** ask the person for that link and open it (`GET`); it explains the rest. The join link (`/#join=…`) is for people and does not work for you.
 
 The AI acts in that person's name. It can read the trip, add ideas (they start without votes), edit that person's ideas, add and take bring items, and
-move or remove plan entries. It can only plan ideas that at least 2 people like (and more like than dislike), and should only pass on a vote the person has told it. It cannot
-delete ideas, change stays or people, or sign in to the app. The code is in [`aiapi.js`](aiapi.js).
+move or remove plan entries. It can only plan ideas that at least 2 people like (and more like than dislike), and should only pass on a vote the person has told it. It can
+delete that person's own ideas while nobody else voted on them, but cannot change stays or people, or sign in to the app. The 2-likes limit is only for AIs, people can plan anything.
+**Make a new link** in the same place turns the old link off. Clients that can set headers can use `/ai` with `Authorization: Bearer <last part of the link>` instead. The code is in [`aiapi.js`](aiapi.js).
 
 ### Admin and installing
 Set `ADMIN_PASSWORD` in `.env`; enter it once under **⚙ → Become admin** and you stay admin. **⚙ → People and groups** then adds people (then send them their link), puts them into groups and removes them. People with a link need no password or trip code. **⚙ → Install the app on this phone** puts it on the home screen.

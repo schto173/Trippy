@@ -102,6 +102,8 @@ export function openDb(path = ':memory:') {
   // existing people chose their animal when they joined
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'picked')) db.exec('ALTER TABLE members ADD COLUMN picked INTEGER DEFAULT 1');
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'admin')) db.exec('ALTER TABLE members ADD COLUMN admin INTEGER DEFAULT 0');
+  // the AI link: empty = made from the join token (aiapi.js), filled once the person asked for a new one
+  if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'ai_key')) db.exec('ALTER TABLE members ADD COLUMN ai_key TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   for (const [col, type] of [['stay_id', 'INTEGER'], ['auto', 'TEXT'], ['pos', 'INTEGER']]) if (!db.prepare('PRAGMA table_info(schedule)').all().some(c => c.name === col)) db.exec(`ALTER TABLE schedule ADD COLUMN ${col} ${type}`);
@@ -141,6 +143,8 @@ export function openDb(path = ':memory:') {
       return db.prepare('SELECT * FROM members WHERE id = ?').get(id);
     },
     links: () => db.prepare('SELECT id, name, emoji, admin, token FROM members ORDER BY id').all(),
+    aiKeys: () => db.prepare('SELECT id, name, token, ai_key FROM members').all(),
+    setAiKey: (id, key) => db.prepare('UPDATE members SET ai_key = ? WHERE id = ?').run(key, id),
     makeAdmin: id => db.prepare('UPDATE members SET admin = 1 WHERE id = ?').run(id),
     setEmoji: (id, emoji) => db.prepare('UPDATE members SET emoji = ?, picked = 1 WHERE id = ?').run(String(emoji || '🙂').slice(0, 8), id),
     memberByToken: token => (token ? db.prepare('SELECT * FROM members WHERE token = ?').get(token) : undefined),
