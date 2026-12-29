@@ -16,6 +16,7 @@ const ls = {
 const KEY = DEMO ? 'home-demo-key' : 'home-key';
 const EMOJIS = ['🦊', '🐻', '🦉', '🐺', '🦌', '🐿️', '🐧', '🦔', '🐸', '🐙', '🦁', '🐨', '🐱', '🐶', '🐰', '🦋', '🐢', '🦄'];
 const TABS = [['today', 'sun', 'Today'], ['calendar', 'plan', 'Calendar'], ['meals', 'food', 'Meals'], ['lists', 'list', 'Lists'], ['trips', 'travel', 'Trips']];
+if (DEMO) mem[KEY] = window.HOME_KEY;
 let S = null, online = navigator.onLine;
 try { S = JSON.parse(ls.get(`${KEY}-state`) || 'null'); } catch { /* start fresh */ }
 const pad = n => String(n).padStart(2, '0');
@@ -222,7 +223,7 @@ function pageList(view, l) {
     e.preventDefault();
     const input = $('#add-t', view), items = split(input.value); if (!items.length) return;
     input.value = '';
-    await act(() => api('POST', `/lists/${l.id}/items`, { items })).catch(() => { input.value = items.map(i => i.text).join(', '); });
+    if (!(await act(() => api('POST', `/lists/${l.id}/items`, { items })).catch(() => null))) { input.value = items.map(i => i.text).join(', '); return; } // not saved: keep what was typed
     if (ui.list === l.id) { render(); $('#add-t')?.focus({ preventScroll: true }); } // the next one straight away
   };
 }

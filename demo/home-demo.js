@@ -35,6 +35,7 @@ function seed() {
 }
 try { const old = JSON.parse(ls.get(KEEP)); store = new Store(); for (const [k, docs] of Object.entries(old)) docs.forEach(x => store.load(k, x)); if (!app().me(ls.get('home-demo-key'))) throw 0; } catch { seed(); }
 
+window.HOME_KEY = ls.get('home-demo-key');
 /** Stands in for the AI: a few patterns, then the same gate as on the server. */
 function pretend(text, st) {
   const s = text.toLowerCase().replace(/[.!?]+$/, ''), cap = x => x.trim().replace(/^./, c => c.toUpperCase()), days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
