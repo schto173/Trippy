@@ -7,8 +7,9 @@ import express from 'express';
 import * as ai from './ai.js';
 import { fetchIcs, readIcs, wall, writeIcs } from './calendars.js';
 import { openDb } from './db.js';
-import { Family, Store } from './family.js';
+import { email, Family, Store } from './family.js';
 import { Gate, understand } from './homeai.js';
+import { Door } from './login.js';
 import { addDays } from './public/cal.js';
 import { createApp } from './server.js';
 
@@ -30,7 +31,7 @@ export function openStore(file = ':memory:') {
   return store;
 }
 
-export function createHome(store, { tripDir = null, firstTrip = null, tripOptions = {}, voice = null, signupCode = process.env.SIGNUP_CODE || '', getIcs = fetchIcs, gate = new Gate(), interpret = understand } = {}) {
+export function createHome(store, { tripDir = null, firstTrip = null, tripOptions = {}, voice = null, owners = [], mailer = null, baseUrl = '', getIcs = fetchIcs, gate = new Gate(), interpret = understand } = {}) {
   const app = express(), clients = new Map(); // response -> person id
   const ping = families => { for (const [res, id] of clients) { const p = store.get('person', id); if (!p) { res.end(); clients.delete(res); } else if (!families || families.has(p.family)) res.write('data: 1\n\n'); } };
 
@@ -89,7 +90,16 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
       if (!same) ping(new Set([c.family]));
     },
   };
-  const family = new Family(store, hooks);
+  const family = new Family(store, hooks, undefined, owners.map(email).filter(Boolean)), door = new Door(family);
+  const home = `${baseUrl}/home`;
+  /** Mail for something a person did, not more than 30 a day for one family. */
+  const mails = new Map();
+  const send = async (me, [kind, to, data]) => {
+    if (!mailer) throw new Error('Mail is not set up on this server');
+    const day = family.today(), k = `${me.family} ${day}`; if (!mails.has(k)) { for (const x of mails.keys()) if (!x.endsWith(day)) mails.delete(x); mails.set(k, 0); }
+    if (mails.get(k) >= 30) throw Object.assign(new Error('That is enough mail for today'), { status: 429 });
+    mails.set(k, mails.get(k) + 1); await mailer(kind, to, { ...data, url: `${home}#signin=${encodeURIComponent(to)}` });
+  };
   for (const t of store.all('trash', x => Date.now() - x.at > 24 * HOUR)) store.del('trash', t.id);
 
   let looking = false;
@@ -111,13 +121,13 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
   };
   const api = express.Router();
   api.use(express.json({ limit: '200kb' }));
-  api.post('/signup', slow('signup', 10), wrap(req => {
-    if (signupCode && String(req.body?.code || '').trim().toLowerCase() !== signupCode.trim().toLowerCase()) throw Object.assign(new Error('The sign-up code is not right'), { status: 403, needsCode: true });
-    return store.together(() => family.signup(req.body || {}));
-  }));
-  api.get('/open', wrap(() => ({ code: !!signupCode })));
+  api.get('/open', wrap(() => ({ ready: !!mailer })));
+  const needMail = () => { if (!mailer) throw Object.assign(new Error('Sign-in by email is not set up on this server yet'), { status: 503 }); };
+  api.post('/login/code', slow('code', 30), wrap(async req => { needMail(); const { to, code } = door.ask(req.body); if (code) await mailer('code', to, { code }); }));
+  api.post('/login', slow('login', 60), wrap(req => store.together(() => door.enter(req.body))));
+  api.post('/signup', slow('signup', 20), wrap(req => store.together(() => door.finish(req.body))));
   api.get('/peek/:kind/:code', slow('peek', 60), wrap(req => family.peek(req.params.kind, req.params.code)));
-  api.post('/join/:code', slow('join', 30), wrap(req => store.together(() => family.join(req.params.code, req.body || {}))));
+  api.post('/join/:code', slow('join', 30), wrap(req => store.together(() => door.finish(req.body, req.params.code))));
   api.get('/events-live', (req, res) => {
     const me = family.me(req.query.key); if (!me) return res.status(401).end();
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }); res.flushHeaders();
@@ -145,10 +155,14 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
     const rate = Number(req.query.rate);
     try { if (!voice || !Buffer.isBuffer(req.body) || !req.body.length || req.body.length % 2 || !(rate >= 8000 && rate <= 48000)) throw new Error('No sound'); res.json({ text: await voice.hear(req.body, rate) }); } catch (e) { res.status(503).json({ error: e.message }); }
   });
+  // another email for yourself: a code goes to the new address first
+  api.post('/me/email', wrap(async req => { needMail(); const to = family.freeEmail(req.body?.email); const code = door.code(to, `for ${req.me.id}`); if (code) await mailer('code', to, { code }); }));
+  api.post('/me/email/confirm', wrap(req => { const to = family.freeEmail(req.body?.email); door.check(to, req.body?.code, `for ${req.me.id}`); store.put('person', { ...store.get('person', req.me.id), email: to }); ping(new Set([req.me.family])); }));
   api.use(wrap(async req => {
     let r;
     const calendar = req.method === 'POST' && /^\/calendars(\/|$)/.test(req.path); // waits for another server, so not inside one transaction
     if (req.method === 'GET' || calendar) r = await family.handle(req.me, req.method, req.path, req.body); else r = store.together(() => family.handle(req.me, req.method, req.path, req.body));
+    if (r?.mail) { const { mail, ...rest } = r; r = await send(req.me, mail).then(() => ({ ...rest, ok: true, sent: true }), e => ({ ...rest, ok: true, sent: false, why: e.message })); }
     if (req.path === '/state') r = { ...r, ai: ai.aiEnabled(), voice: voice?.can() || {} };
     return r;
   }));

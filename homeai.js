@@ -44,7 +44,7 @@ export async function understand({ text, state: st, today, ask = glmJson }) {
   ].join('\n');
   const r = await ask(
     `You turn one spoken command into actions for a family organiser app (calendar, meals, lists, trips). You are not a chat assistant.
-The command comes from speech recognition and may be in any language; match misheard names by sound. Keep item names in the user's language.
+The command comes from speech recognition and may be in any language; match misheard names by sound. Write titles and items in the language of the command, in the user's own words: never translate, even when the calendar or lists are in another language.
 Actions:
 - add_items {list_id, items:[{text, qty?, due?: date, who?: person id}]} (food without a list named goes on the food list; pick the list that fits: furniture on IKEA, toiletries on a drugstore list, jobs on a to-do list)
 - tick {item_id}

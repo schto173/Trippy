@@ -15,6 +15,7 @@ import { tripWeather } from './weather.js';
 import { photoQueue } from './images.js';
 import { startQueue } from './routes.js';
 import { startVoice } from './voice.js';
+import { createMailer } from './mailer.js';
 import { isBuy } from './public/costs.js';
 import { aiApi, keyOf } from './aiapi.js';
 
@@ -354,7 +355,8 @@ async function start() {
   let first = null, home = null;
   const voice = process.env.VOICE === 'off' ? null : startVoice(path.join(dataDir, 'voice'), { onReady: () => { first?.locals.ping(); } });
   first = createApp(db, { ...options, voice }); // the first trip stays where it always was, at /
-  home = createHome(openStore(path.join(dataDir, 'home.db')), { tripDir: path.join(dataDir, 'trips'), firstTrip: { db, app: first }, tripOptions: options, voice });
+  home = createHome(openStore(path.join(dataDir, 'home.db')), { tripDir: path.join(dataDir, 'trips'), firstTrip: { db, app: first }, tripOptions: options, voice,
+    owners: (process.env.OWNER_EMAIL || '').split(','), mailer: createMailer(), baseUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, '') });
   express().use(home).use(first).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) start().catch(e => { console.error(e); process.exit(1); });

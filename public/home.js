@@ -15,13 +15,13 @@ const ls = {
 };
 const KEY = DEMO ? 'home-demo-key' : 'home-key';
 const EMOJIS = ['🦊', '🐻', '🦉', '🐺', '🦌', '🐿️', '🐧', '🦔', '🐸', '🐙', '🦁', '🐨', '🐱', '🐶', '🐰', '🦋', '🐢', '🦄'];
-const TABS = [['today', 'sun', 'Today'], ['calendar', 'plan', 'Calendar'], ['meals', 'food', 'Meals'], ['lists', 'list', 'Lists'], ['trips', 'travel', 'Trips']];
+const TABS = [['today', 'sun', 'Today'], ['calendar', 'plan', 'Calendar'], ['meals', 'food', 'Meals'], ['lists', 'list', 'Lists']];
 if (DEMO) mem[KEY] = window.HOME_KEY;
 let S = null, online = navigator.onLine;
 try { S = JSON.parse(ls.get(`${KEY}-state`) || 'null'); } catch { /* start fresh */ }
 const pad = n => String(n).padStart(2, '0');
 const todayIso = () => { const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
-const ui = { tab: 'today', day: todayIso(), month: monthStart(todayIso()), week: monday(todayIso()), list: null };
+const ui = { tab: 'today', view: ls.get('cal-view') === 'month' ? 'month' : 'week', day: todayIso(), month: monthStart(todayIso()), week: monday(todayIso()), list: null };
 
 const isEasy = () => ls.get('easy') === '1';
 const setEasy = on => { on ? ls.set('easy', '1') : ls.del('easy'); document.documentElement.classList.toggle('easy', on); };
@@ -102,17 +102,19 @@ function render() {
   const app = $('#app'), y = scrollY;
   if (!ls.get(KEY)) return renderStart(app);
   if (!S) { app.innerHTML = '<div class="empty"><span class="spinner"></span></div>'; return; }
-  const had = document.activeElement?.dataset && JSON.stringify(document.activeElement.dataset), easy = isEasy(), ask = easy || ls.get('voice') === '1';
+  const had = document.activeElement?.dataset && JSON.stringify(document.activeElement.dataset), easy = isEasy(), t = todayIso();
+  const [title, sub] = ui.tab === 'today' ? [fmt(t, { weekday: 'long' }), `${fmt(t, { day: 'numeric', month: 'long' })} · ${S.family.name}`] : [ui.tab === 'trips' ? 'Trips' : TABS.find(x => x[0] === ui.tab)[2], S.family.name];
   app.innerHTML = `
     <header class="top"><div class="toprow">
-      <h1>${esc(S.family.name)}<span class="sub">${S.people.map(p => p.emoji).join(' ')}</span></h1>
+      ${ui.tab === 'trips' ? `<button class="icon-btn" data-tab="today" aria-label="Back to today">${icon('left')}</button>` : ''}
+      <h1>${esc(title)}<span class="sub">${esc(sub)}</span></h1>
       <button class="icon-btn" data-act="settings" aria-label="Family and settings">${icon('settings')}</button>
     </div></header>
     ${online ? '' : '<div class="banner">Offline: showing what was saved last</div>'}
     ${DEMO ? '<div class="banner">Preview · made-up family, nothing is sent anywhere</div>' : ''}
     <main id="view"></main>
-    <nav class="tabbar ${ask ? 'with-ask' : ''}" style="--n:5" aria-label="Sections">
-      ${TABS.map(([id, ic, l], n) => `${n === 2 && ask ? `<button class="ask" data-act="ask" aria-label="Ask: say what you want to add or change">${icon('mic')}<span>Ask</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
+    <nav class="tabbar with-ask" style="--n:4" aria-label="Sections">
+      ${TABS.map(([id, ic, l], n) => `${n === 2 ? `<button class="ask" data-act="add" aria-label="${easy ? 'Ask: say what you want to add, change or know' : 'Add something'}">${icon(easy ? 'mic' : 'add')}<span>${easy ? 'Ask' : 'Add'}</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
     </nav>`;
   ({ today: pageToday, calendar: pageCalendar, meals: pageMeals, lists: pageLists, trips: pageTrips })[ui.tab]($('#view'));
   scrollTo(0, y);
@@ -136,36 +138,47 @@ const agenda = (d, late) => {
   const ev = onDay(allEvents(), d), jobs = dueOn(d, late);
   return `<div class="card agenda">${ev.map(x => evRow(x, d)).join('')}${jobs.map(jobRow).join('')}${ev.length || jobs.length ? '' : '<p class="quiet">Nothing planned.</p>'}</div>`;
 };
-const mealCard = m => { const n = S.lists.reduce((k, l) => k + l.items.filter(i => i.meal === m.id && !i.done).length, 0); return `<button class="mealcard" data-meal="${m.id}">${icon('cook')}<span class="grow"><b>${esc(m.title)}</b><small>${[m.slot === 'lunch' ? 'Lunch' : '', m.cook ? `${face(m.cook)} ${esc(person(m.cook)?.name)} cooks` : '', n ? `${n} to buy` : ''].filter(Boolean).join(' · ') || 'Dinner'}</small></span></button>`; };
+const mealInfo = m => { const n = S.lists.reduce((k, l) => k + l.items.filter(i => i.meal === m.id && !i.done).length, 0), t = [m.slot === 'lunch' ? 'Lunch' : '', m.cook ? `${face(m.cook)} ${esc(person(m.cook)?.name)} cooks` : '', n ? `${n} to buy` : ''].filter(Boolean).join(' · '); return t ? `<small>${t}</small>` : ''; };
+const mealCard = m => `<button class="mealcard" data-meal="${m.id}">${icon('cook')}<span class="grow"><b>${esc(m.title)}</b>${mealInfo(m)}</span></button>`;
+
+/** One block of the overview: always the same colour and picture for the same thing, its title leads there. */
+const block = (area, ic, title, more, body, to) => `<section class="topic a-${area}"><button class="bhead" ${to}><span class="badge">${icon(ic)}</span><b>${title}</b><span class="more">${more}</span>${icon('right')}</button>${body}</section>`;
+const preview = (l, n = 4) => { const o = l.items.filter(i => !i.done); return `${o.slice(0, n).map(i => esc(i.text)).join(', ')}${o.length > n ? ` +${o.length - n}` : ''}`; };
+/** A day in one line. */
+const dayLine = d => { const ev = onDay(allEvents().filter(e => !e.trip), d); return ev.length ? `<button class="nextday" data-goday="${d}"><b>${daysBetween(todayIso(), d) === 1 ? 'Tomorrow' : fmt(d, { weekday: 'long' })}</b><span>${ev.slice(0, 2).map(({ e }) => `${e.from ? `${e.from} ` : ''}${esc(e.title)}`).join(' · ')}${ev.length > 2 ? ` +${ev.length - 2}` : ''}</span></button>` : ''; };
 
 function pageToday(view) {
-  const d = todayIso(), tomorrow = addDays(d, 1), trip = S.trips.find(t => t.from && t.to >= d && daysBetween(d, t.from) <= 21);
-  const next = onDay(allEvents(), tomorrow), left = S.lists.filter(l => l.type === 'shop' && open(l));
+  const d = todayIso(), ev = onDay(allEvents(), d).filter(x => !x.e.trip), next = [1, 2, 3].map(n => dayLine(addDays(d, n))).join('');
+  const meals = mealsOn(d), tomorrow = mealsOn(addDays(d, 1)), g = S.lists.find(l => l.main), shops = S.lists.filter(l => l.type === 'shop' && !l.main && open(l));
+  const jobs = S.lists.filter(l => l.type === 'todo').flatMap(l => l.items.filter(i => !i.done).map(i => ({ i, l }))), due = jobs.filter(x => x.i.due && x.i.due <= d).sort((a, b) => a.i.due.localeCompare(b.i.due));
+  const trip = S.trips.find(t => t.from && t.to >= d) || S.trips.find(t => !t.from), days = trip?.from ? daysBetween(d, trip.from) : null;
   view.innerHTML = `
-    <form class="ask-box" id="quick"><label for="q-text" class="sr">Add or ask</label><input id="q-text" placeholder="${S.ai ? 'Add milk, dentist Tuesday 3 pm…' : 'Add to the groceries…'}" autocomplete="off" enterkeyhint="go" maxlength="300"><button type="button" class="mic" data-act="ask" aria-label="Say it">${icon('mic')}</button></form>
-    ${trip ? `<div class="card"><button class="tripcard" data-trip="${trip.id}"><span class="kind-badge">${icon('travel')}</span><span class="grow"><b>${esc(trip.name)}</b><span class="muted">${trip.from <= d ? `You are on it, until ${fmt(trip.to)}` : `in ${daysBetween(d, trip.from)} day${daysBetween(d, trip.from) === 1 ? '' : 's'}`}</span></span>${icon('right')}</button></div>` : ''}
-    <div class="section-title">${icon('sun')} ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}<button class="btn small ghost right" data-act="read" aria-label="Read today aloud">${icon('speak')}</button></div>
-    ${agenda(d, true)}
-    <div class="section-title">${icon('food')} To eat</div>
-    <div class="card" style="padding:0.6rem 0.9rem">${mealsOn(d).map(mealCard).join('') || `<button class="free" data-newmeal="${d}">${icon('add')} What’s for dinner?</button>`}</div>
-    ${left.length ? `<div class="section-title">${icon('cart')} To buy</div><div class="chips wrap" style="flex-wrap:wrap;margin:0;padding:0">${left.map(l => `<button class="chip" data-list="${l.id}">${icon(l.icon)} ${esc(l.name)} <b>${open(l)}</b></button>`).join('')}</div>` : ''}
-    ${next.length || mealsOn(tomorrow).length ? `<div class="section-title">${icon('right')} Tomorrow</div><div class="card agenda">${next.map(x => evRow(x, tomorrow)).join('')}${mealsOn(tomorrow).map(m => `<div style="padding:0.45rem 0">${mealCard(m)}</div>`).join('')}</div>` : ''}`;
-  $('#quick', view).onsubmit = e => {
-    e.preventDefault();
-    const t = $('#q-text', view).value.trim(); if (!t) return;
-    $('#q-text', view).value = ''; $('#q-text', view).blur();
-    if (S.ai) return ask(t);
-    act(() => api('POST', `/lists/${S.lists.find(l => l.main).id}/items`, { items: split(t) }), 'On the groceries').catch(() => {});
-  };
+    ${isEasy() ? `<button class="btn block" data-act="read" style="margin-bottom:1rem">${icon('speak')} Read today aloud</button>` : ''}
+    ${trip && days !== null && days <= 0 ? tripBlock(trip, days) : ''}
+    ${block('cal', 'plan', 'Today', '', `${ev.map(x => evRow(x, d)).join('') || '<p class="quiet">Nothing planned today.</p>'}${next ? `<div class="nextdays">${next}</div>` : ''}`, `data-goday="${d}"`)}
+    ${block('meal', 'food', 'To eat', '', `${meals.map(m => `<button class="dish" data-meal="${m.id}"><b>${esc(m.title)}</b>${mealInfo(m)}</button>`).join('') || `<button class="dish none" data-newmeal="${d}">${icon('add')} What’s for dinner?</button>`}${tomorrow.length ? `<p class="then">Tomorrow: ${tomorrow.map(m => esc(m.title)).join(', ')}</p>` : ''}`, 'data-tab="meals"')}
+    ${block('shop', 'cart', 'To buy', '', `${g ? `<button class="mainlist" data-list="${g.id}"><span class="grow"><b>${esc(g.name)}</b><small>${open(g) ? preview(g) : 'Nothing to buy'}</small></span>${open(g) ? `<span class="n">${open(g)}</span>` : icon('check')}</button>` : ''}${shops.length ? `<div class="mini">${shops.map(l => `<button data-list="${l.id}">${icon(l.icon)} ${esc(l.name)} <b>${open(l)}</b></button>`).join('')}</div>` : ''}`, 'data-tab="lists"')}
+    ${jobs.length ? block('todo', 'check', 'To do', '', `${due.slice(0, 4).map(jobRow).join('') || '<p class="quiet">Nothing is due.</p>'}${jobs.length > Math.min(4, due.length) ? `<p class="then">${jobs.length - Math.min(4, due.length)} more without hurry</p>` : ''}`, S.lists.filter(l => l.type === 'todo').length === 1 ? `data-list="${S.lists.find(l => l.type === 'todo').id}"` : 'data-tab="lists"') : ''}
+    ${trip && days !== null && days <= 0 ? '' : tripBlock(trip, days)}`;
 }
+const tripBlock = (t, days) => block('trip', 'travel', 'Trips', '', t ? `<button class="mainlist" data-trip="${t.id}"><span class="grow"><b>${esc(t.name)}</b><small>${days === null ? 'No dates yet' : days <= 0 ? `Until ${fmt(t.to)}. Open the plan` : `${fmt(t.from)} – ${fmt(t.to)}`}</small></span>${days > 0 ? `<span class="n">${days} day${days === 1 ? '' : 's'}</span>` : ''}</button>` : `<button class="dish none" data-act="new-trip">${icon('add')} Plan a trip</button>`, 'data-tab="trips"');
 
 function pageCalendar(view) {
   const first = ui.month, start = monday(first), today = todayIso(), events = allEvents(), next = addMonths(first, 1), weeks = Math.ceil(daysBetween(start, next) / 7);
-  const add = `<button class="btn block" data-newev="${ui.day}">${icon('add')} Add to ${ui.day === today ? 'today' : fmt(ui.day)}</button>`;
+  const from = monday(ui.day), days = Array.from({ length: 7 }, (_, i) => addDays(from, i)), n = daysBetween(monday(today), from) / 7;
+  const seg = `<div class="seg" role="tablist">${[['week', 'Week'], ['month', 'Month']].map(([v, l]) => `<button role="tab" data-view="${v}" aria-selected="${ui.view === v}">${l}</button>`).join('')}</div>`;
+  const hint = S.calendars.some(c => c.by === S.me.id) || ls.get('cal-hint') ? '' : `<div class="hintbox row"><span class="grow">Show your Outlook calendar here too?</span><button class="btn small" data-act="calendars">Connect</button><button class="icon-only" data-act="cal-hint" aria-label="Hide">${icon('x')}</button></div>`;
+  const nav = `<div class="weeknav"><button class="arrow" data-day="${addDays(ui.day, -7)}" aria-label="Week before">${icon('left')}</button><div><b>${n === 0 ? 'This week' : n === 1 ? 'Next week' : n === -1 ? 'Last week' : `${fmt(from, { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short' })}`}</b><small>${Math.abs(n) < 2 ? `${fmt(from, { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short' })}` : '<button class="linkbtn" data-act="to-today">Back to this week</button>'}</small></div><button class="arrow" data-day="${addDays(ui.day, 7)}" aria-label="Week after">${icon('right')}</button></div>`;
+  const swipe = (box, go) => { let x0 = null, y0 = 0; box.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true }); box.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(e.changedTouches[0].clientY - y0)) go(dx < 0 ? 1 : -1); }); };
   if (isEasy()) { // no tiny month: a week of big days
-    const from = monday(ui.day), days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
-    view.innerHTML = `<div class="weeknav"><button class="arrow" data-day="${addDays(ui.day, -7)}" aria-label="Week before">${icon('left')}</button><b>${fmt(days[0], { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short' })}</b><button class="arrow" data-day="${addDays(ui.day, 7)}" aria-label="Week after">${icon('right')}</button></div>
-      ${days.map(d => `<div class="section-title daylabel">${dayName(d, true)}<button class="icon-btn2 right" data-newev="${d}" aria-label="Add to ${fmt(d)}">${icon('add')}</button></div>${agenda(d)}`).join('')}`;
+    view.innerHTML = `${nav}${days.map(d => `<div class="section-title daylabel">${dayName(d, true)}<button class="icon-btn2 right" data-newev="${d}" aria-label="Add to ${fmt(d)}">${icon('add')}</button></div>${agenda(d)}`).join('')}`;
+    return;
+  }
+  if (ui.view === 'week') {
+    view.innerHTML = `${seg}<div id="week">${nav}<div class="card week">${days.map(d => { const ev = onDay(events, d), jobs = dueOn(d), ms = mealsOn(d); return `<div class="wday ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}"><button class="d" data-newev="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, add something">${fmt(d, { weekday: 'short' })}<b>${Number(d.slice(8))}</b></button>
+      <div class="things">${ev.map(x => evRow(x, d)).join('')}${jobs.map(jobRow).join('')}${ms.map(m => `<button class="wmeal" data-meal="${m.id}">${icon('cook')} ${esc(m.title)}</button>`).join('')}${ev.length || jobs.length || ms.length ? '' : `<button class="wfree" data-newev="${d}" aria-hidden="true" tabindex="-1"></button>`}</div></div>`; }).join('')}</div></div>
+      ${hint}`;
+    swipe($('#week', view), k => { ui.day = addDays(ui.day, 7 * k); ui.month = monthStart(ui.day); render(); });
     return;
   }
   const cell = d => {
@@ -173,15 +186,13 @@ function pageCalendar(view) {
     const colors = [...new Set([...rest.map(x => (x.e.who?.length === 1 ? color(x.e.who[0]) : 'var(--brand)')), ...(dueOn(d).length ? ['var(--p6)'] : [])])].slice(0, 4);
     return `<button class="day ${d < first || d >= next ? 'out' : ''} ${d === today ? 'today' : ''} ${d === ui.day ? 'on' : ''} ${trip ? `trip ${trip.date === d ? 'first' : ''} ${trip.e.trip.to === d ? 'last' : ''}` : ''}" data-day="${d}" aria-pressed="${d === ui.day}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}${trip ? `, ${esc(trip.e.title)}` : ''}${n ? `, ${n} entr${n === 1 ? 'y' : 'ies'}` : ''}"><span class="n">${Number(d.slice(8))}</span><span class="dots">${colors.map(c => `<i style="--c:${c}"></i>`).join('')}</span></button>`;
   };
-  view.innerHTML = `
+  view.innerHTML = `${seg}
     <div class="month" id="month"><div class="head"><button class="arrow" data-month="-1" aria-label="Month before">${icon('left')}</button><b aria-live="polite">${fmt(first, { month: 'long', year: 'numeric' })}</b><button class="arrow" data-month="1" aria-label="Month after">${icon('right')}</button></div>
       <div class="grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="wd" aria-hidden="true">${x}</span>`).join('')}${Array.from({ length: weeks * 7 }, (_, i) => cell(addDays(start, i))).join('')}</div></div>
     <div class="section-title">${dayName(ui.day, true)}${ui.day === today ? '' : '<button class="linkbtn right" data-act="to-today">Back to today</button>'}</div>
-    ${agenda(ui.day)}${mealsOn(ui.day).length ? `<div class="card" style="padding:0.6rem 0.9rem">${mealsOn(ui.day).map(mealCard).join('')}</div>` : ''}${add}
-    ${S.calendars.some(c => c.by === S.me.id) || ls.get('cal-hint') ? '' : `<div class="hintbox row"><span class="grow">Show your Outlook calendar here too?</span><button class="btn small" data-act="calendars">Connect</button><button class="icon-only" data-act="cal-hint" aria-label="Hide">${icon('x')}</button></div>`}`;
-  let x0 = null, y0 = 0; const m = $('#month', view);
-  m.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-  m.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.changedTouches[0].clientY - y0)) toMonth(dx < 0 ? 1 : -1); });
+    ${agenda(ui.day)}${mealsOn(ui.day).length ? `<div class="card" style="padding:0.6rem 0.9rem">${mealsOn(ui.day).map(mealCard).join('')}</div>` : ''}
+    ${hint}`;
+  swipe($('#month', view), toMonth);
 }
 const toMonth = n => { ui.month = addMonths(ui.month, n); ui.day = ui.month === monthStart(todayIso()) ? todayIso() : ui.month; render(); };
 
@@ -196,9 +207,9 @@ const seenBy = l => (!l.mine ? [icon('share'), `from ${esc(l.from)}`] : l.see ==
 function pageLists(view) {
   if (ui.list && S.lists.some(l => l.id === ui.list)) return pageList(view, S.lists.find(l => l.id === ui.list));
   ui.list = null;
-  const card = l => { const [ic, t] = seenBy(l); return `<button class="lcard" data-list="${l.id}"><span class="kind-badge ${l.type}">${icon(l.icon)}</span><span class="grow"><b>${esc(l.name)}</b>${t ? `<span class="muted">${ic} ${t}</span>` : ''}</span>${open(l) ? `<span class="open" aria-label="${open(l)} open">${open(l)}</span>` : `<span class="muted">${l.items.length ? 'all done' : 'empty'}</span>`}</button>`; };
-  const part = (type, ic, label) => { const ls_ = S.lists.filter(l => l.type === type); return ls_.length ? `<div class="section-title">${icon(ic)} ${label}</div><div class="card" style="padding:0.25rem 0.9rem">${ls_.map(card).join('')}</div>` : ''; };
-  view.innerHTML = `${part('shop', 'cart', 'To buy')}${part('todo', 'list', 'To do')}<button class="btn block" data-act="new-list">${icon('add')} New list</button>`;
+  const tile = l => { const [ic, t] = seenBy(l), n = open(l), type = l.type === 'todo' ? 'todo' : 'shop'; return `<button class="ltile a-${type} ${l.main ? 'wide' : ''}" data-list="${l.id}"><span class="row"><span class="badge">${icon(l.icon)}</span>${n ? `<span class="n" aria-label="${n} open">${n}</span>` : `<span class="n zero" aria-label="nothing open">${icon('check')}</span>`}</span><b>${esc(l.name)}</b><small>${t ? `${ic} ${t}` : n ? preview(l, l.main ? 5 : 2) : l.items.length ? 'All done' : 'Empty'}</small></button>`; };
+  const part = (type, label) => { const all = S.lists.filter(l => l.type === type).sort((a, b) => b.main - a.main); return all.length ? `<h2 class="part">${label}</h2><div class="ltiles">${all.map(tile).join('')}</div>` : ''; };
+  view.innerHTML = `${part('shop', 'To buy')}${part('todo', 'To do')}<button class="btn light block" data-act="new-list">${icon('add')} New list</button>`;
 }
 function itemRow(i, l) {
   const info = [i.qty && esc(i.qty), i.due && `<span class="${!i.done && i.due < todayIso() ? 'late' : ''}">${dayName(i.due)}</span>`, i.who && `${face(i.who)} ${esc(person(i.who)?.name)}`, i.done && i.doneBy && person(i.doneBy) && `${face(i.doneBy)} got it`].filter(Boolean).join(' · ');
@@ -236,41 +247,55 @@ function pageTrips(view) {
 }
 
 // ---------- start: sign up, join, or open a link ----------
-const link = () => /^#(me|invite|list|trip)=([\w-]+)$/.exec(location.hash) || null;
+const link = () => /^#(me|invite|list|trip|signin)=([\w.%@+-]+)$/.exec(location.hash) || null;
 let pending = null; try { pending = JSON.parse(ls.get('home-pending') || 'null'); } catch {}
-let mode = null, about = null; // what the link leads to
+let about = null; // what the link leads to
+// where somebody is in signing in: kept, because Android may close the app while they look at their mail
+let door = {}; try { door = JSON.parse(ls.get('home-door') || '{}'); if (Date.now() - door.at > 3600000) door = {}; } catch {}
+const setDoor = d => { door = { ...d, at: Date.now() }; ls.set('home-door', JSON.stringify(door)); };
 async function renderStart(app) {
-  const inviting = pending?.kind === 'invite', easy = `<button class="switch ${isEasy() ? 'on' : ''}" id="easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view<small>Large text, strong contrast, read aloud</small></span></button>`;
   if (pending && !about) { about = await api('GET', `/peek/${pending.kind}/${pending.code}`).catch(e => ({ error: e.message })); if (about.error) { toast(about.error, true); ls.del('home-pending'); pending = null; about = null; } return renderStart(app); }
-  const hero = (h, p) => `<img class="logo" src="${DEMO ? 'logo.png' : '/icons/sledge-192.png'}" alt="" width="96" height="96"><h1>${h}</h1><p class="muted" style="text-align:center;margin-top:0">${p}</p>`;
-  if (!inviting && mode !== 'new') {
-    app.innerHTML = `<div class="join">${hero('Trippy', about ? `${esc(about.from)} shares “${esc(about.name)}” with you` : 'Calendar, meals, lists and trips for the whole family')}
-      <button class="btn ember block" id="new">Start with your family</button>
-      <p class="muted" style="text-align:center">Got an invitation or your own link? Just open it on this phone.</p>${easy}</div>`;
-    $('#new').onclick = () => { mode = 'new'; renderStart(app); };
-  } else {
-    let emoji = EMOJIS[Math.floor(Math.random() * 12)]; const code = !inviting && (await api('GET', '/open').catch(() => ({}))).code;
-    app.innerHTML = `<form class="join" id="f">${hero(inviting ? `Join ${esc(about.family)}` : 'Your family', inviting ? 'You see the same calendar, meals and lists' : 'You can invite the others right after')}
-      <label for="n">Your name</label><input id="n" maxlength="30" autocomplete="given-name" placeholder="e.g. Alex">
-      ${inviting ? '' : '<label for="fam">Name of your family</label><input id="fam" maxlength="40" autocomplete="family-name" placeholder="e.g. Schmitz">'}${code ? '<label for="code">Sign-up code</label><input id="code" autocapitalize="off" autocomplete="off">' : ''}
-      <label>Pick your animal</label><div class="emoji-grid">${EMOJIS.map(e => `<button type="button" data-e="${e}" class="${e === emoji ? 'on' : ''}" aria-label="Animal ${e}">${e}</button>`).join('')}</div>${easy}
-      <button class="btn ember block" id="ok" style="margin-top:1.1rem">${inviting ? 'Join' : 'Start'}</button></form>`;
-    $$('[data-e]', app).forEach(b => b.onclick = () => { emoji = b.dataset.e; $$('[data-e]', app).forEach(x => x.classList.toggle('on', x === b)); });
-    $('#f').onsubmit = async e => {
-      e.preventDefault(); const b = $('#ok'); b.disabled = true;
-      try {
-        const who = { name: $('#n').value, emoji, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
-        const r = inviting ? await api('POST', `/join/${pending.code}`, who) : await api('POST', '/signup', { ...who, family: $('#fam').value, code: $('#code')?.value });
-        if (inviting) { ls.del('home-pending'); pending = null; }
-        await enter(r.key); if (!inviting) welcome();
-      } catch (x) { toast(x.message, true); b.disabled = false; }
-    };
+  const inviting = pending?.kind === 'invite', invite = inviting ? pending.code : undefined, again = () => renderStart(app);
+  const easy = `<button type="button" class="switch ${isEasy() ? 'on' : ''}" id="easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view<small>Large text, strong contrast, read aloud</small></span></button>`;
+  const page = (h, p, body) => { app.innerHTML = `<form class="join" id="f" novalidate><img class="logo" src="${DEMO ? 'logo.png' : '/icons/sledge-192.png'}" alt="" width="96" height="96"><h1>${h}</h1><p class="muted" style="text-align:center;margin-top:0">${p}</p>${body}${easy}</form>`; $('#easy').onclick = () => { setEasy(!isEasy()); again(); }; };
+  const submit = fn => { let on = false; $('#f').onsubmit = async e => { e?.preventDefault?.(); if (on) return; on = true; const b = $('#ok'); b.disabled = true; try { await fn(); } catch (x) { toast(x.message, true); } on = false; b.disabled = false; }; };
+  if (door.step === 'code') {
+    page('Check your mail', `We sent a code to <b>${esc(door.email)}</b>`, `<label for="c">Code</label><input id="c" class="codebox" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" ${DEMO ? 'value="123456"' : ''}>
+      <button class="btn ember block" id="ok" style="margin-top:0.8rem">Sign in</button><div class="row" style="justify-content:space-between;margin:0.4rem 0 1rem"><button type="button" class="linkbtn" id="again">Send a new code</button><button type="button" class="linkbtn" id="other">Other email</button></div>`);
+    const c = $('#c'); c.focus({ preventScroll: true });
+    submit(async () => { const x = await api('POST', '/login', { email: door.email, code: c.value, invite }); if (x.key) return enter(x.key); setDoor({ step: 'name', email: door.email, ticket: x.ticket, kind: x.kind, family: x.family }); again(); });
+    c.oninput = () => { if (c.value.replace(/\D/g, '').length === 6) $('#f').requestSubmit(); };
+    $('#other').onclick = () => { setDoor({ email: door.email }); again(); };
+    $('#again').onclick = () => api('POST', '/login/code', { email: door.email, invite }).then(() => toast('A new code is on its way'), e => toast(e.message, true));
+    return;
   }
-  $('#easy').onclick = () => { setEasy(!isEasy()); renderStart(app); };
+  if (door.step === 'name') {
+    let emoji = EMOJIS[Math.floor(Math.random() * 12)]; const joining = door.kind === 'join';
+    page(joining ? `Join ${esc(door.family)}` : 'Your family', joining ? 'You see the same calendar, meals and lists' : 'You can invite the others right after', `<label for="n">Your name</label><input id="n" maxlength="30" autocomplete="given-name" placeholder="e.g. Alex">
+      ${joining ? '' : '<label for="fam">Name of your family</label><input id="fam" maxlength="40" autocomplete="family-name" placeholder="e.g. Schmitz">'}
+      <label>Pick your animal</label><div class="emoji-grid">${EMOJIS.map(e => `<button type="button" data-e="${e}" class="${e === emoji ? 'on' : ''}" aria-label="Animal ${e}">${e}</button>`).join('')}</div><button class="btn ember block" id="ok" style="margin:1.1rem 0">${joining ? 'Join' : 'Start'}</button>`);
+    $$('[data-e]', app).forEach(b => b.onclick = () => { emoji = b.dataset.e; $$('[data-e]', app).forEach(x => x.classList.toggle('on', x === b)); });
+    submit(async () => {
+      const who = { ticket: door.ticket, name: $('#n').value, emoji, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      if (joining && !invite) { setDoor({}); again(); throw new Error('Please open the invitation link again'); }
+      let x; try { x = joining ? await api('POST', `/join/${invite}`, who) : await api('POST', '/signup', { ...who, family: $('#fam').value }); } catch (e) { if (e.status === 403) { setDoor({ email: door.email }); again(); } throw e; }
+      await enter(x.key); if (!joining) welcome();
+    });
+    return;
+  }
+  const { ready } = await api('GET', '/open').catch(() => ({ ready: true }));
+  if (ls.get(KEY) || door.step) return;
+  page(inviting ? `Join ${esc(about.family)}` : 'Trippy', about && !inviting ? `${esc(about.from)} shares “${esc(about.name)}” with you` : inviting ? 'You see the same calendar, meals and lists' : 'Calendar, meals, lists and trips for the whole family',
+    ready ? `<label for="em">Your email</label><input id="em" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120" value="${esc(door.email)}" placeholder="name@example.com"><button class="btn ember block" id="ok" style="margin-top:0.8rem">Send me a code</button><p class="muted" style="text-align:center">No password needed. The app is by invitation.</p>`
+      : `<div class="hintbox">Sign-in by email is being set up. Please come back later.</div>`);
+  if (!DEMO && !pending) $('#easy').insertAdjacentHTML('afterend', '<p style="text-align:center"><a class="linkbtn" href="/trip/1/">Join a trip with a trip code</a></p>');
+  if (ready) submit(async () => { const to = $('#em').value.trim(); if (!to) return $('#em').focus(); await api('POST', '/login/code', { email: to, invite }); setDoor({ step: 'code', email: to }); again(); });
 }
 async function enter(key) {
-  ls.set(KEY, key); S = null; ls.del(`${KEY}-state`); ui.tab = 'today'; mode = null;
-  await refresh({ force: true }); connect(); await usePending();
+  if (pending?.kind === 'invite') { ls.del('home-pending'); pending = null; about = null; }
+  door = {}; ls.del('home-door'); ls.set(KEY, key); S = null; ls.del(`${KEY}-state`); ui.tab = 'today';
+  document.activeElement?.blur?.(); // a focused field would hold the new page back
+  await refresh({ force: true }); waiting = false; render(); connect(); await usePending();
   // this phone was in a trip before there were families: bring it along
   if (!DEMO && ls.get('token') && S && !S.trips.some(t => t.id === '1')) await api('POST', '/trips/adopt', { token: ls.get('token') }).then(() => refresh({ force: true })).catch(() => {});
 }
@@ -283,6 +308,7 @@ async function usePending() {
 async function useLink() {
   const l = link(); if (!l) return;
   history.replaceState(null, '', location.pathname + location.search);
+  if (l[1] === 'signin') { if (!ls.get(KEY)) { let e = ''; try { e = decodeURIComponent(l[2]); } catch { /* typed in then */ } setDoor({ email: e }); render(); } return; }
   if (l[1] === 'me') {
     if (ls.get(KEY) === l[2]) return;
     if (S && !(await askUser(`This phone belongs to ${S.me.name}. Use the other link instead?`, 'Use it'))) return;
@@ -293,9 +319,11 @@ async function useLink() {
   pending = { kind: l[1], code: l[2] }; about = null; ls.set('home-pending', JSON.stringify(pending));
   if (ls.get(KEY)) { if (!S) await refresh({ force: true }); usePending(); } else render();
 }
-const welcome = () => sheet(`<h2>Welcome, ${esc(S.me.name)}</h2><p class="lead">Invite the others. They open the link, type their name and are in.</p><button class="btn ember block" id="inv">${icon('userplus')} Invite the family</button>
+const welcome = () => sheet(`<h2>Welcome, ${esc(S.me.name)}</h2><p class="lead">Now invite the others, by email or with a link.</p><button class="btn ember block" id="inv">${icon('userplus')} Invite the family</button>
   <button class="btn ghost block" data-close style="margin-top:0.5rem">Later</button>`, el => { $('#inv', el).onclick = invite; });
 
+/** What to say after something that also sends a mail. */
+const mailed = (r, to) => (r.sent === false ? toast(`${r.why} (${to})`, true) : toast(`Mail sent to ${to}`));
 /** Shares a link, or shows it to copy. */
 async function share(title, text, url) {
   if (navigator.share && !DEMO) { try { await navigator.share({ title, text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -303,10 +331,30 @@ async function share(title, text, url) {
   catch { sheet(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="copybox"><input readonly value="${esc(url)}" aria-label="Link"></div>${DEMO ? '<p class="muted">In the real app your phone’s share menu opens here (WhatsApp, mail…).</p>' : ''}<button class="btn block" data-close style="margin-top:0.7rem">Close</button>`, el => { $('input', el).onfocus = e => e.target.select(); }); }
 }
 const base = () => `${DEMO ? 'https://trippy.example' : location.origin}/home`;
-async function invite() {
+async function inviteLink() {
   let code = S.family.invite;
   if (!code) code = (await act(() => api('POST', '/family/invite')).catch(() => ({}))).invite;
   if (code) share(`Join ${S.family.name}`, `Join our family app ${S.family.name}. The link works for 14 days.`, `${base()}#invite=${code}`);
+}
+function invite() {
+  sheet(`<h2>Add to ${esc(S.family.name)}</h2><button class="btn block" id="lnk">${icon('share')} Send one link to everybody</button><p class="muted">For your family chat. Each person signs in with their own email. The link works for 14 days.</p>
+    <div class="section-title">Or add one person</div><label for="v-n">Name</label><input id="v-n" maxlength="30" autocomplete="off"><label for="v-e">Email</label><input id="v-e" type="email" autocapitalize="off" autocomplete="off" maxlength="120" placeholder="Leave empty for small children">
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Add</button></div>`, (el, close) => {
+    $('#lnk', el).onclick = inviteLink;
+    $('#ok', el).onclick = async () => {
+      const name = $('#v-n', el).value.trim(), to = $('#v-e', el).value.trim(); if (!name) { $('#v-n', el).focus(); return toast('What is their name?', true); }
+      const x = await act(() => api('POST', '/people', { name, email: to || null, emoji: EMOJIS.find(e => !S.people.some(p => p.emoji === e)) || EMOJIS[0] })); close(); to ? mailed(x, to) : toast(`${name} added`);
+    };
+  });
+}
+/** Only for the owner of the app: which other families may start. */
+function families() {
+  sheet(`<h2>Other families</h2><p class="muted" style="margin-top:0">Whoever is on this list can start their own family here. They don’t see yours. They invite their own people, those don’t need to be on the list.</p>
+    <label for="a-e">Email</label><div class="row"><input id="a-e" class="grow" type="email" autocapitalize="off" autocomplete="off" maxlength="120" placeholder="friend@example.com"><button class="btn ember" id="a-ok" style="flex:none">Invite</button></div>
+    ${S.allowed.length ? `<div class="card" style="padding:0.25rem 0.9rem;margin-top:0.9rem">${S.allowed.map(a => `<div class="prow"><span class="grow" style="overflow-wrap:anywhere"><b>${esc(a.email)}</b><span class="muted" style="display:block">${a.started ? 'uses the app' : 'invited'}</span></span>${a.started ? icon('check') : `<button class="icon-btn2" data-un="${esc(a.email)}" aria-label="Take ${esc(a.email)} off the list">${icon('trash')}</button>`}</div>`).join('')}</div>` : ''}`, el => {
+    $('#a-ok', el).onclick = e => busy(e.currentTarget, 'Sending…', async () => { const to = $('#a-e', el).value.trim(); if (!to) return $('#a-e', el).focus(); const x = await api('POST', '/allowed', { email: to }); await refresh({ force: true }); dirty = false; families(); mailed(x, to); });
+    $$('[data-un]', el).forEach(b => b.onclick = () => act(() => api('POST', '/allowed/remove', { email: b.dataset.un }), 'Taken off the list').then(families, () => {}));
+  });
 }
 
 // ---------- sheets ----------
@@ -437,6 +485,25 @@ function mealSheet(m = {}) {
     if (!isNew) $('#del', el).onclick = async () => { await act(() => api('DELETE', `/meals/${m.id}`), `Removed: ${m.title}`); close(); };
   });
 }
+/** Something to buy or to do, onto the list that fits. */
+function quickItem(type) {
+  const all = S.lists.filter(l => l.type === type && l.role !== 'view').sort((a, b) => b.main - a.main), last = ls.get(`last-${type}`); let on = (type === 'todo' && all.find(l => l.id === last)) || all[0];
+  sheet(`<h2>${type === 'todo' ? 'To do' : 'To buy'}</h2><label for="k-t">What</label><div class="row"><input id="k-t" class="grow" maxlength="300" autocomplete="off" placeholder="${type === 'todo' ? 'Paint the hallway' : 'Milk, bread…'}"><button type="button" class="mic" id="k-m" style="background:var(--tint)" aria-label="Start talking">${icon('mic')}</button></div>
+    ${all.length > 1 ? `<label>Which list</label><div class="chips wrap" style="flex-wrap:wrap;margin:0;padding:0">${all.map(l => `<button type="button" class="chip ${l === on ? 'on' : ''}" data-l="${l.id}" aria-pressed="${l === on}">${icon(l.icon)} ${esc(l.name)}</button>`).join('')}</div>` : ''}
+    ${type === 'todo' ? `<div class="grid2"><div><label for="k-d">Until</label><input id="k-d" type="date"></div><div><label for="k-w">Who</label><select id="k-w">${opts([['', 'Anyone'], ...S.people.map(p => [p.id, `${p.emoji} ${p.name}`])])}</select></div></div>` : ''}
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Add</button></div>`, (el, close) => {
+    const t = $('#k-t', el); setTimeout(() => t.isConnected && t.focus(), 60);
+    $('#k-m', el).onclick = e => dictate(t, e.currentTarget);
+    $$('[data-l]', el).forEach(b => b.onclick = () => { on = all.find(l => l.id === b.dataset.l); $$('[data-l]', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); });
+    t.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#ok', el).click(); } };
+    $('#ok', el).onclick = async () => {
+      const items = type === 'todo' ? (t.value.trim() ? [{ text: t.value, due: $('#k-d', el).value || null, who: on?.mine === false ? null : $('#k-w', el).value || null }] : []) : split(t.value);
+      if (!items.length) { t.focus(); return toast('What is it?', true); }
+      const x = await act(async () => { const id = on?.id || (await api('POST', '/lists', { name: 'To do', type })).id; ls.set(`last-${type}`, id); return api('POST', `/lists/${id}/items`, { items }); }); // the first to-do makes the list
+      if (x) { const l = S.lists.find(y => y.items.some(i => i.id === x.ids[0])); close(); toast(`On ${l?.name || 'the list'}: ${items.map(i => i.text).join(', ')}`); }
+    };
+  });
+}
 async function busy(btn, label, fn) { const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> ${label}`; try { await fn(); } catch (e) { toast(e.message, true); } btn.disabled = false; btn.innerHTML = html; }
 
 function itemSheet(i, l) {
@@ -501,22 +568,36 @@ async function openTrip(id) { try { const { url } = await api('POST', `/trips/${
 // ---------- settings ----------
 function settings() {
   sheet(`<h2>${esc(S.family.name)}</h2>
-    <div class="card" style="padding:0.25rem 0.9rem">${S.people.map(p => `<${S.me.admin || p.id === S.me.id ? `button data-person="${p.id}"` : 'div'} class="prow"><span class="pface" style="--c:var(--p${p.color % 8})">${p.emoji}</span><span class="grow"><b>${esc(p.name)}</b>${p.id === S.me.id ? ' <span class="muted">(you)</span>' : ''}</span>${p.admin ? '<span class="tag">admin</span>' : ''}${S.me.admin || p.id === S.me.id ? icon('right') : ''}</${S.me.admin || p.id === S.me.id ? 'button' : 'div'}>`).join('')}</div>
-    ${S.me.admin ? `<div class="row"><button class="btn ember grow" id="inv">${icon('userplus')} Invite</button><button class="btn light" id="kid">${icon('add')} Without a phone</button></div>` : ''}
+    <div class="card" style="padding:0.25rem 0.9rem">${S.people.map(p => `<${S.me.admin || p.id === S.me.id ? `button data-person="${p.id}"` : 'div'} class="prow"><span class="pface" style="--c:var(--p${p.color % 8})">${p.emoji}</span><span class="grow"><b>${esc(p.name)}</b>${p.id === S.me.id ? ' <span class="muted">(you)</span>' : p.joined ? '' : `<span class="muted" style="display:block">${p.email ? 'invited' : 'no sign-in yet'}</span>`}</span>${p.admin ? '<span class="tag">admin</span>' : ''}${S.me.admin || p.id === S.me.id ? icon('right') : ''}</${S.me.admin || p.id === S.me.id ? 'button' : 'div'}>`).join('')}</div>
+    ${S.me.admin ? `<button class="btn ember block" id="inv">${icon('userplus')} Add somebody</button>` : ''}
     <div style="height:0.8rem"></div>
     <button class="menuitem" id="cals">${icon('sync')} <span class="grow">Outlook and other calendars</span>${icon('right')}</button>
-    <button class="menuitem" id="dev">${icon('phone')} <span class="grow">Use the app on another device</span>${icon('right')}</button>
+    <button class="menuitem" id="dev">${icon('phone')} <span class="grow">Sign-in and devices</span>${icon('right')}</button>
+    ${S.me.owner ? `<button class="menuitem" id="oth">${icon('share')} <span class="grow">Other families</span>${icon('right')}</button>` : ''}
     ${S.me.admin ? `<button class="menuitem" id="fam">${icon('edit')} <span class="grow">Rename the family</span></button>` : ''}
-    ${toggle('t-easy', isEasy(), 'Easy view on this phone', 'Large text, strong contrast, read aloud')}${toggle('t-voice', isEasy() || ls.get('voice') === '1', 'Ask button', 'Say what you want to add or change, check it, accept it. Always on in easy view.')}`, el => {
+    ${toggle('t-easy', isEasy(), 'Easy view on this phone', 'Large text, strong contrast, read aloud')}`, el => {
     $$('[data-person]', el).forEach(b => b.onclick = () => personSheet(b.dataset.person));
     $('#inv', el)?.addEventListener('click', invite); $('#cals', el).onclick = calendars;
-    $('#kid', el)?.addEventListener('click', () => nameSheet('Add somebody without a phone', 'For children or grandparents: you can plan things for them. Send them their link whenever they want to use the app.', '', async (name, close) => { await act(() => api('POST', '/people', { name, emoji: EMOJIS[S.people.length % EMOJIS.length] }), `${name.trim()} added`); close(); settings(); }));
     $('#fam', el)?.addEventListener('click', () => nameSheet('Name of the family', '', S.family.name, async (name, close) => { await act(() => api('PATCH', '/family', { name })); close(); }));
-    $('#dev', el).onclick = async () => { const { key } = await api('GET', '/me/key'); share('Your own link', 'Open this on your other phone or computer and you are signed in there. Keep it to yourself.', `${base()}#me=${key}`); };
-    $('#t-easy', el).onclick = () => { setEasy(!isEasy()); closeSheet(); settings(); }; flip($('#t-voice', el), on => { on ? ls.set('voice', '1') : ls.del('voice'); dirty = false; });
+    $('#oth', el)?.addEventListener('click', families); $('#dev', el).onclick = devices;
+    $('#t-easy', el).onclick = () => { setEasy(!isEasy()); closeSheet(); settings(); };
   });
 }
-const nameSheet = (title, text, value, save) => sheet(`<h2>${title}</h2>${text ? `<p class="muted" style="margin-top:0">${text}</p>` : ''}<label for="x-n">Name</label><input id="x-n" maxlength="40" value="${esc(value)}"><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Save</button></div>`, (el, close) => { setTimeout(() => $('#x-n', el)?.focus(), 60); $('#ok', el).onclick = () => save($('#x-n', el).value, close); });
+function devices() {
+  sheet(`<h2>Sign-in and devices</h2>${S.me.email ? `<p class="lead">You sign in with <b>${esc(S.me.email)}</b>. On another phone or computer, open ${esc(base().replace('https://', ''))} and use the same email.</p>` : `<p class="lead">You came in with a personal link. Add your email, then you can sign in anywhere.</p>`}
+    <button class="menuitem" id="ch">${icon('edit')} <span class="grow">${S.me.email ? 'Change my email' : 'Add my email'}</span></button><button class="menuitem" id="out">${icon('phone')} <span class="grow">Sign out on this device</span></button><button class="menuitem danger" id="all">${icon('lock')} <span>Sign out all my other devices<span class="muted" style="display:block">If a phone is lost. Your calendar link for Outlook changes too.</span></span></button>`, el => {
+    $('#ch', el).onclick = () => sheet(`<h2>Your email</h2><label for="y-e">New email</label><input id="y-e" type="email" autocapitalize="off" autocomplete="email" maxlength="120"><div id="y-c" hidden><label for="y-k">Code from the mail</label><input id="y-k" class="codebox" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Send code</button></div>`, (e2, close) => {
+      let sent = null; $('#ok', e2).onclick = async () => {
+        try { if (!sent) { const to = $('#y-e', e2).value.trim(); await api('POST', '/me/email', { email: to }); sent = to; $('#y-e', e2).disabled = true; $('#y-c', e2).hidden = false; $('#y-k', e2).focus(); $('#ok', e2).textContent = 'Save'; return; }
+          await api('POST', '/me/email/confirm', { email: sent, code: $('#y-k', e2).value }); } catch (x) { return toast(x.message, true); }
+        await refresh({ force: true }); close(); toast('Saved');
+      };
+    });
+    $('#out', el).onclick = async () => { if (await askUser(S.me.email ? 'Sign out here?' : 'Without an email you need a new link from your family admin to come back.', 'Sign out')) signOut(); };
+    $('#all', el).onclick = async () => { if (!(await askUser('Sign out everywhere except here?', 'Sign out'))) return; const x = await api('POST', '/me/renew').catch(e => toast(e.message, true)); if (x?.key) { ls.set(KEY, x.key); await refresh({ force: true }); connect(); toast('Only this device is signed in now'); } };
+  });
+}
+const nameSheet = (title, text, value, save, label = 'Name', type = 'text') => sheet(`<h2>${title}</h2>${text ? `<p class="muted" style="margin-top:0">${text}</p>` : ''}<label for="x-n">${label}</label><input id="x-n" type="${type}" autocapitalize="${type === 'email' ? 'off' : 'on'}" maxlength="${type === 'email' ? 120 : 40}" value="${esc(value)}"><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Save</button></div>`, (el, close) => { setTimeout(() => $('#x-n', el)?.focus(), 60); $('#ok', el).onclick = () => save($('#x-n', el).value, close); });
 function personSheet(id) {
   const p = S.people.find(x => x.id === id), mine = id === S.me.id; if (!p) return settings();
   if (mine) {
@@ -525,10 +606,14 @@ function personSheet(id) {
       $$('[data-e]', el).forEach(b => b.onclick = () => { emoji = b.dataset.e; dirty = true; $$('[data-e]', el).forEach(x => x.classList.toggle('on', x === b)); }); $('#ok', el).onclick = async () => { await act(() => api('PATCH', '/me', { name: $('#p-n', el).value, emoji }), 'Saved'); close(); };
     });
   }
-  sheet(`<h2>${p.emoji} ${esc(p.name)}</h2>${toggle('adm', p.admin, 'Family admin', 'Can invite and remove people and manage the family’s lists')}
-    <div style="height:0.6rem"></div><button class="menuitem" id="lnk">${icon('link')} <span>Send a new personal link<span class="muted" style="display:block">For a new or lost phone. The old link stops working.</span></span></button><button class="menuitem danger" id="rm">${icon('trash')} Remove from the family</button>`, el => {
+  sheet(`<h2>${p.emoji} ${esc(p.name)}</h2>${p.email ? `<p class="muted" style="margin-top:0">${esc(p.email)}${p.joined ? '' : ', invited'}</p>` : ''}${toggle('adm', p.admin, 'Family admin', 'Can invite and remove people and manage the family’s lists')}
+    <div style="height:0.6rem"></div>${p.email ? (p.joined ? '' : `<button class="menuitem" id="ml">${icon('refresh')} <span>Send the invitation again</span></button>`) : `<button class="menuitem" id="ml">${icon('edit')} <span>Add an email<span class="muted" style="display:block">To sign in with a code</span></span></button>`}<button class="menuitem" id="lnk">${icon('link')} <span>Make a personal link<span class="muted" style="display:block">Signs in without email, for children. ${p.joined ? 'Signs out their other devices.' : ''}</span></span></button><button class="menuitem danger" id="rm">${icon('trash')} Remove from the family</button>`, el => {
     $('#adm', el).onclick = () => act(() => api('PATCH', `/people/${id}`, { admin: !p.admin })).then(() => personSheet(id), () => {});
-    $('#lnk', el).onclick = async () => { if (!(await askUser(`${p.name} is signed out on their old phone. Make a new link?`, 'New link'))) return; const r = await act(() => api('POST', `/people/${id}/link`)).catch(() => null); if (r) share(`Link for ${p.name}`, `${p.name}, this is your own link to our family app. Keep it to yourself.`, `${base()}#me=${r.key}`); };
+    $('#ml', el)?.addEventListener('click', async () => {
+      if (p.email) return act(() => api('POST', `/people/${id}/mail`)).then(x => mailed(x, p.email), () => {});
+      nameSheet(`Email of ${esc(p.name)}`, 'They get a mail that explains how to sign in.', '', async (v, close) => { const x = await act(() => api('POST', `/people/${id}/mail`, { email: v })); close(); mailed(x, v.trim()); }, 'Email', 'email');
+    });
+    $('#lnk', el).onclick = async () => { if (p.joined && !(await askUser(`${p.name} is signed out on their devices. Make a new link?`, 'New link'))) return; const r = await act(() => api('POST', `/people/${id}/link`)).catch(() => null); if (r) share(`Link for ${p.name}`, `${p.name}, this is your own link to our family app. Keep it to yourself.`, `${base()}#me=${r.key}`); };
     $('#rm', el).onclick = async () => { if (await askUser(`Remove ${p.name}? Their private lists are deleted, the family’s stay.`, 'Remove')) await act(() => api('DELETE', `/people/${id}`), `${p.name} removed`).then(settings, () => {}); };
   });
 }
@@ -596,23 +681,25 @@ async function run(a) {
     case 'add_meal': return api('POST', '/meals', a);
   }
 }
-/** Say it or type it, see what was understood, accept. */
+/** The + of the whole app: pick what it is, or just say or type it, see what was understood, accept. */
 function ask(given = '') {
-  sheet(`<h2 class="sr">Ask</h2><div class="askv"><button class="askmic" id="mic" aria-label="Talk">${icon('mic')}</button><p class="askstate" id="st" aria-live="polite"></p>
+  const day = ui.tab === 'calendar' ? ui.day : todayIso();
+  sheet(`<h2>Add</h2><div class="addgrid" id="kinds">${[['cal', 'plan', 'Appointment'], ['shop', 'cart', 'To buy'], ['meal', 'food', 'Meal'], ['todo', 'check', 'To do']].map(([a, ic, l]) => `<button class="a-${a}" data-kind="${a}"><span class="badge">${icon(ic)}</span>${l}</button>`).join('')}</div><div class="askv"><button class="askmic" id="mic" aria-label="Talk">${icon('mic')}</button><p class="askstate" id="st" aria-live="polite"></p>
     <form id="fm" class="row" hidden><textarea id="tx" rows="1" maxlength="300" aria-label="What was heard" enterkeyhint="go"></textarea><button class="btn ember" id="go" aria-label="Send" hidden>${icon('right')}</button></form><div id="v-out" aria-live="polite"></div></div>`, (el, close) => {
     const out = $('#v-out', el), state = $('#st', el), form = $('#fm', el), input = $('#tx', el), mic = $('#mic', el), send = $('#go', el); let turn = 0;
+    const kinds = $('#kinds', el); $$('[data-kind]', el).forEach(b => b.onclick = () => { if (rec) { rec.cancel(); rec = null; } ({ cal: () => eventSheet({ date: day }), meal: () => mealSheet({ date: day }), shop: () => quickItem('shop'), todo: () => quickItem('todo') })[b.dataset.kind](); });
     const show = (t, typing = false) => { form.hidden = false; input.value = t; input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 4}px`; send.hidden = !typing; if (typing) input.focus(); };
     const type = why => { state.textContent = why; show(input.value, true); };
     const start = () => {
       if (rec) return rec.stop();
-      turn++; out.innerHTML = ''; form.hidden = true; input.value = '';
+      turn++; out.innerHTML = ''; if (!isEasy()) kinds.hidden = true; form.hidden = true; input.value = '';
       if (!canListen() || micBlocked) return type('Type what you want to add or change');
       mic.classList.add('live'); state.textContent = 'Listening…';
       rec = listen({ once: true, onText: t => show(t), onLevel: v => mic.style.setProperty('--lv', v), onWait: () => { mic.classList.remove('live'); state.innerHTML = '<span class="spinner"></span>'; },
         onEnd: ({ text, error }) => { rec = null; mic.classList.remove('live'); if (!el.isConnected) return; if (text) return handle(text); if (error === 'blocked') { micBlocked = true; return type('Microphone is blocked. Type it instead'); } if (error === 'none') state.textContent = 'I didn’t hear anything. Tap to try again'; else type('The microphone didn’t work. Tap it again, or type'); } });
     };
     const handle = async text => {
-      const mine = ++turn; show(text); out.innerHTML = ''; state.innerHTML = '<span class="spinner"></span>'; let r;
+      const mine = ++turn; kinds.hidden = true; show(text); out.innerHTML = ''; state.innerHTML = '<span class="spinner"></span>'; let r;
       try { r = S.ai ? await api('POST', '/ai/command', { text, today: todayIso() }) : { actions: [], no: 'This needs AI on the server.' }; } catch (e) { r = { actions: [], no: e.message }; }
       if (mine !== turn || !el.isConnected) return;
       state.textContent = '';
@@ -626,7 +713,9 @@ function ask(given = '') {
     };
     mic.onclick = start; input.oninput = () => { send.hidden = false; }; input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); } }; form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); };
     if (S.voice?.hear) api('POST', '/ai/warm').catch(() => {});
-    if (given) handle(given); else start();
+    if (given) return handle(given);
+    if (isEasy()) return start(); // talk straight away
+    state.innerHTML = 'or say it: “Dentist Tuesday at 3”'; form.hidden = false; input.placeholder = 'or type it';
   });
 }
 
@@ -635,7 +724,9 @@ $('#app').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   const d = t.dataset;
   if (d.tab) return go(d.tab);
+  if (d.goday) return go('calendar', { day: d.goday, month: monthStart(d.goday) });
   if (d.day) { ui.day = d.day; ui.month = monthStart(d.day); return render(); }
+  if (d.view) { ui.view = d.view; ls.set('cal-view', d.view); return render(); }
   if (d.month) return toMonth(Number(d.month));
   if (d.week) { ui.week = addDays(ui.week, Number(d.week)); return render(); }
   if (d.ev) { const x = allEvents().find(y => y.id === d.ev); return x && eventSheet(x, d.on); }
@@ -653,7 +744,7 @@ $('#app').addEventListener('click', e => {
   if (d.inviteTrip) { const x = S.trips.find(y => y.id === d.inviteTrip); return share(`Trip: ${x.name}`, `Come along: ${x.name}. Open the link and your whole family is on the trip.`, `${base()}#trip=${x.code}`); }
   switch (d.act) {
     case 'settings': return settings();
-    case 'ask': return ask();
+    case 'add': return ask();
     case 'read': return speak(dayWords(todayIso()));
     case 'to-today': ui.day = todayIso(); ui.month = monthStart(ui.day); return render();
     case 'calendars': return calendars();

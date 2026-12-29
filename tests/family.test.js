@@ -5,6 +5,8 @@ import { addMonths, isDate, occurrences, onDay } from '../public/cal.js';
 import { readIcs, writeIcs, wall, moment } from '../calendars.js';
 import { checkActions, Gate, ONLY, understand } from '../homeai.js';
 import { createHome, openStore } from '../homeserver.js';
+import { Door } from '../login.js';
+import { MAILS } from '../mailer.js';
 import { openDb } from '../db.js';
 import { createApp } from '../server.js';
 
@@ -189,18 +191,46 @@ test('the server really starts', async () => {
   const p = spawn(process.execPath, ['--no-warnings', 'server.js'], { env: { ...process.env, PORT: port, DATA_DIR: fs.mkdtempSync(`${os.tmpdir()}/start-`), TRIP_CODE: 'x', VOICE: 'off', PHOTOS: 'off', GLM_API_KEY: '' } });
   try { await new Promise((ok, no) => { p.stdout.once('data', ok); p.once('exit', c => no(new Error(`stopped with ${c}`))); }); for (const u of ['/', '/home', '/trip/1/', '/home/api/open', '/service-worker']) assert.equal((await fetch(`http://localhost:${port}${u}`)).status, 200, u); } finally { p.kill(); }
 });
+test('the front door: only invited emails, codes cannot be guessed or used twice', () => {
+  let now = 1e12; const f = new Family(new Store(), {}, () => now, ['me@x.lu']), d = new Door(f, () => now), step = () => { now += 21000; };
+  no(() => d.ask({ email: 'who@x.lu' }), 403); for (const e of ['', 'x', 'a@b', 'a b@x.lu', 'a@x.lu,b@x.lu', 'a@x.lu\nBcc: b@x.lu', '"a"@x.lu', undefined]) no(() => d.ask({ email: e }), 400);
+  const { to, code } = d.ask({ email: ' ME@x.lu ' }); assert.equal(to, 'me@x.lu'); assert.match(code, /^\d{6}$/); assert.equal(d.ask({ email: to }).code, null);
+  const wrong = code === '000000' ? '000001' : '000000'; for (let i = 0; i < 5; i++) no(() => d.enter({ email: to, code: wrong }), 400); no(() => d.enter({ email: to, code }), 400);
+  step(); const two = d.ask({ email: to }).code; now += 16 * 60000; no(() => d.enter({ email: to, code: two }), 400);
+  const three = d.ask({ email: to }).code, t = d.enter({ email: to, code: `${three.slice(0, 3)} ${three.slice(3)}` }); no(() => d.enter({ email: to, code: three }), 400); assert.equal(t.kind, 'start');
+  no(() => d.finish({ ticket: 'x', name: 'A', family: 'B' }), 403); no(() => d.finish({ ticket: t.ticket, name: '', family: 'B' }), 400); const { key } = d.finish({ ticket: t.ticket, name: 'A', family: 'B', email: 'evil@x.lu' }); assert.equal(f.me(key).email, 'me@x.lu'); no(() => d.finish({ ticket: t.ticket, name: 'A', family: 'C' }), 403);
+  step(); d.ask({ email: to }); step(); d.ask({ email: to }); step(); no(() => { for (let i = 0; i < 5; i++) { d.ask({ email: to }); step(); } }, 429);
+  const old = f.me(key).feed, fresh = f.handle(f.me(key), 'POST', '/me/renew', {}).key; assert.equal(f.me(key), undefined); assert.notEqual(f.me(fresh).feed, old);
+  assert.ok(!MAILS.family({ by: '<img src=x>', family: '"><script>', url: 'https://t.lu/"x' }).html.match(/<img|<script|"x"/));
+});
 test('over the wire: sign up, invite, Outlook, trips with their own people, saved on disk', async t => {
   const fs = await import('node:fs'), os = await import('node:os'), dir = fs.mkdtempSync(`${os.tmpdir()}/home-`), old = openDb(), first = createApp(old, { tripCode: 'c' }), veteran = old.join('Tom', '🦊');
   old.addStay({ name: 'Hut', start_date: '2026-12-28', end_date: '2027-01-02' });
-  const make = () => createHome(openStore(`${dir}/home.db`), { tripDir: `${dir}/trips`, firstTrip: { db: old, app: first }, getIcs: async u => { if (u.includes('bad')) throw new Error('This calendar link is not public or no longer valid'); return ICS; } });
+  const box = [], codeFor = to => box.findLast(m => m[0] === 'code' && m[1] === to)[2].code;
+  const make = () => createHome(openStore(`${dir}/home.db`), { tripDir: `${dir}/trips`, firstTrip: { db: old, app: first }, owners: ['Tom@x.lu'], baseUrl: 'https://t.lu', mailer: async (...m) => { if (m[1].startsWith('broken')) throw Object.assign(new Error('The mail could not be sent'), { status: 503 }); box.push(m); }, getIcs: async u => { if (u.includes('bad')) throw new Error('This calendar link is not public or no longer valid'); return ICS; } });
   let app = make(), srv = (await import('express')).default().use(app).use(first).listen(0); const url = () => `http://localhost:${srv.address().port}`;
   const call = async (m, p, b, key) => { const r = await fetch(url() + p, { method: m, headers: { 'content-type': 'application/json', 'x-key': key || '' }, body: b && JSON.stringify(b) }); return { status: r.status, ...(await r.json().catch(() => ({}))) }; };
   const H = '/home/api';
   t.after(() => { app.locals.close(); first.locals.closeLive(); srv.close(); });
-  const tom = (await call('POST', `${H}/signup`, { name: 'Tom', family: 'Schmitz', tz: 'Europe/Berlin' })).key, other = (await call('POST', `${H}/signup`, { name: 'Tom', family: 'Weber' })).key;
+  const login = async (email, name, more = {}) => {
+    const a = await call('POST', `${H}/login/code`, { email, invite: more.invite }); if (a.status !== 200) return a;
+    const b = await call('POST', `${H}/login`, { email, code: codeFor(email), invite: more.invite }); if (b.key || !b.ticket) return b;
+    return call('POST', b.kind === 'join' ? `${H}/join/${more.invite}` : `${H}/signup`, { ticket: b.ticket, name, family: more.family, tz: 'Europe/Berlin' });
+  };
+  assert.equal((await login('tom2@x.lu', 'Tom', { family: 'Weber' })).status, 403);
+  const tom = (await login('tom@x.lu', 'Tom', { family: 'Schmitz' })).key;
+  let r = await call('POST', `${H}/allowed`, { email: 'TOM2@x.lu ' }, tom); assert.equal(r.sent, true); assert.equal(r.mail, undefined); assert.deepEqual([box.at(-1)[0], box.at(-1)[1], box.at(-1)[2].url], ['start', 'tom2@x.lu', 'https://t.lu/home#signin=tom2%40x.lu']);
+  const other = (await login('tom2@x.lu', 'Tom', { family: 'Weber' })).key; assert.equal((await call('POST', `${H}/allowed`, { email: 'z@x.lu' }, other)).status, 403); assert.equal((await call('GET', `${H}/state`, null, other)).allowed, undefined);
+  assert.equal((await login('tom@x.lu')).key, tom);
   assert.equal((await call('GET', `${H}/state`)).status, 401);
   let st = await call('GET', `${H}/state`, null, tom); assert.equal((await call('GET', `${H}/peek/invite/${st.family.invite}`)).family, 'Schmitz');
-  const eva = (await call('POST', `${H}/join/${st.family.invite}`, { name: 'Eva' })).key;
+  const eva = (await login('eva@x.lu', 'Eva', { invite: st.family.invite })).key; assert.ok(eva);
+  assert.equal((await call('POST', `${H}/signup`, { name: 'X', family: 'Y' })).status, 403); assert.equal((await call('POST', `${H}/join/${st.family.invite}`, { name: 'X' })).status, 403);
+  // added by the admin with an email; a mail that fails says so but the person is there; changing your own address needs a code
+  r = await call('POST', `${H}/people`, { name: 'Kid', email: 'kid@x.lu' }, tom); assert.equal(r.sent, true); assert.ok((await login('kid@x.lu')).key); assert.equal((await call('POST', `${H}/people`, { name: 'B', email: 'broken@x.lu' }, tom)).sent, false); assert.equal((await call('POST', `${H}/people`, { name: 'C', email: 'tom2@x.lu' }, tom)).status, 409);
+  assert.equal(JSON.stringify(await call('GET', `${H}/state`, null, eva)).includes('kid@x.lu'), false);
+  await call('POST', `${H}/me/email`, { email: 'neu@x.lu' }, eva); assert.equal((await call('POST', `${H}/login`, { email: 'neu@x.lu', code: codeFor('neu@x.lu') })).status, 400); assert.equal((await call('POST', `${H}/me/email/confirm`, { email: 'neu@x.lu', code: codeFor('neu@x.lu') }, tom)).status, 400); assert.equal((await call('POST', `${H}/me/email/confirm`, { email: 'neu@x.lu', code: codeFor('neu@x.lu') }, eva)).status, 200); assert.equal((await login('neu@x.lu')).key, eva);
+  for (const p of (await call('GET', `${H}/state`, null, tom)).people.filter(x => ['Kid', 'B'].includes(x.name))) await call('DELETE', `${H}/people/${p.id}`, null, tom);
   // Outlook: work stays "Busy" for the others
   assert.equal((await call('POST', `${H}/calendars`, { url: 'https://outlook.live.com/bad.ics' }, tom)).status, 400); assert.equal((await call('GET', `${H}/state`, null, tom)).calendars.length, 0);
   const cal = await call('POST', `${H}/calendars`, { url: 'https://outlook.live.com/a.ics', show: 'busy' }, tom); assert.ok(cal.count > 0, JSON.stringify(cal));

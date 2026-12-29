@@ -76,3 +76,42 @@ html.easy .icon-btn2, html.easy .lcard .open { border: 2px solid #000; } html.ea
 html.easy .daylabel { font-size: 1.2rem; }
 html.easy .tabbar.with-ask { grid-template-columns: 1fr 1.3fr 1.35fr 1fr 0.9fr 0.95fr; }
 html.easy .tabbar.with-ask button:not(.ask) { font-size: 0.7rem; }
+/* week */
+.week { padding: 0 0.7rem; touch-action: pan-y; }
+.wday { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr); gap: 0.5rem; border-top: 1px solid var(--line); min-height: 3.4rem; padding: 0.3rem 0; }
+.wday:first-child { border-top: 0; }
+.wday .d { align-self: start; min-height: 2.9rem; padding-top: 0.25rem; text-align: center; font-weight: 700; font-size: 0.78rem; line-height: 1.2; color: var(--muted); }
+.wday .d b { display: grid; place-items: center; width: 1.95rem; height: 1.95rem; margin: 0 auto; border-radius: 50%; font-size: 1.1rem; color: var(--ink); }
+.wday.today .d { color: var(--brand); } .wday.today .d b { background: var(--brand); color: #fff; }
+.wday.past .d b { color: var(--muted); }
+.wday .ev { min-height: 2.9rem; padding: 0.3rem 0; gap: 0.55rem; border-top: 0; } .wday .ev .when { width: 2.9rem; font-size: 0.86rem; } .wday .ev .t { font-size: 0.98rem; }
+.wday .bring-row { border-top: 0; min-height: 2.9rem; padding: 0.2rem 0; }
+.wmeal { display: flex; align-items: center; gap: 0.4rem; min-height: 2.4rem; font-size: 0.92rem; font-weight: 600; color: #7a4a00; text-align: left; } .wmeal .ic { width: 1.05rem; height: 1.05rem; flex: none; }
+.wfree { width: 100%; min-height: 2.8rem; }
+.codebox { text-align: center; font-size: 1.7rem; font-weight: 750; letter-spacing: 0.35rem; }
+/* the five things of the app, each with its own colour everywhere */
+.a-cal { --a: #2a52c6; --b: #e3eafc; } .a-meal { --a: #9a5200; --b: #ffecd3; } .a-shop { --a: #17693a; --b: #daf1e2; } .a-todo { --a: #6d3fb4; --b: #ece4fa; } .a-trip { --a: #0b6e66; --b: #d9f3ef; }
+.badge { width: 2.4rem; height: 2.4rem; border-radius: 0.75rem; display: grid; place-items: center; background: var(--b); color: var(--a); flex: none; }
+.top h1 { font-size: 1.45rem; line-height: 1.15; }
+.topic { background: var(--paper); border: 1px solid var(--line); border-radius: 1.1rem; padding: 0.35rem 0.9rem 0.6rem; margin-bottom: 0.8rem; }
+.bhead { display: flex; align-items: center; gap: 0.7rem; width: 100%; min-height: 3.2rem; text-align: left; } .bhead > b { font-size: 1.12rem; color: var(--a); flex: 1; } .bhead > .ic { color: var(--muted); width: 1.15rem; height: 1.15rem; }
+.topic .ev:first-of-type { border-top: 0; } .topic .ev .t { font-size: 1.05rem; } .topic .quiet { padding: 0.15rem 0 0.5rem; }
+.nextdays { border-top: 1px solid var(--line); margin-top: 0.3rem; padding-top: 0.3rem; }
+.nextday { display: grid; grid-template-columns: 6.1rem minmax(0, 1fr); gap: 0.5rem; width: 100%; min-height: 2.5rem; align-items: center; text-align: left; font-size: 0.92rem; } .nextday b { font-weight: 700; } .nextday span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dish { display: block; width: 100%; text-align: left; border-radius: 0.8rem; background: var(--b); padding: 0.65rem 0.85rem; margin-bottom: 0.35rem; min-height: 3rem; } .dish b { display: block; font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; } .dish small { color: #5c4526; font-weight: 600; font-size: 0.88rem; }
+.dish.none { display: flex; align-items: center; gap: 0.5rem; color: var(--a); font-weight: 700; }
+.then { margin: 0.35rem 0 0.2rem; color: var(--muted); font-size: 0.92rem; }
+.mainlist { display: flex; align-items: center; gap: 0.7rem; width: 100%; text-align: left; border-radius: 0.8rem; background: var(--b); padding: 0.65rem 0.85rem; min-height: 3.4rem; color: var(--ink); } .mainlist b { display: block; font-size: 1.12rem; overflow-wrap: anywhere; } .mainlist small { display: block; color: #3f4a5e; font-size: 0.88rem; line-height: 1.35; } .mainlist > .ic { color: var(--a); }
+.topic .n, .ltile .n { background: var(--a); color: #fff; border-radius: 99px; min-width: 2.1rem; height: 2.1rem; padding: 0 0.6rem; display: grid; place-items: center; font-weight: 800; flex: none; } .ltile .n.zero { background: none; color: var(--a); }
+.mini { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; } .mini button { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; padding: 0 0.8rem; border-radius: 99px; border: 1.5px solid var(--b); font-weight: 600; font-size: 0.92rem; } .mini .ic { width: 1.1rem; height: 1.1rem; color: var(--a); } .mini b { color: var(--a); }
+.topic .bring-row { padding: 0.35rem 0; } .topic .bhead + .bring-row { border-top: 0; }
+h2.part { font-size: 1.12rem; margin: 0.4rem 0 0.55rem; } .ltiles + h2.part { margin-top: 1.2rem; }
+.ltiles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.9rem; }
+.ltile { text-align: left; background: var(--paper); border: 1px solid var(--line); border-radius: 1.1rem; padding: 0.8rem; min-height: 7.4rem; display: flex; flex-direction: column; min-width: 0; } .ltile.wide { grid-column: 1 / -1; background: var(--b); border-color: transparent; min-height: 0; } .ltile.wide .badge { background: #fff; }
+.ltile .row { justify-content: space-between; width: 100%; margin-bottom: 0.45rem; } .ltile > b { font-size: 1.08rem; line-height: 1.2; overflow-wrap: anywhere; } .ltile > small { color: var(--muted); font-size: 0.84rem; line-height: 1.35; margin-top: 0.15rem; } .ltile.wide > small { color: #3f4a5e; font-size: 0.92rem; } .ltile > small .ic { width: 0.9rem; height: 0.9rem; vertical-align: -2px; }
+.addgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; } .addgrid button { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; min-height: 5.6rem; border-radius: 1.1rem; background: var(--b); color: var(--a); font-weight: 750; font-size: 1.05rem; padding: 0.6rem 0.8rem; text-align: left; } .addgrid .badge { background: #fff; }
+.addgrid + .askv { margin-top: 1rem; } .addgrid:not([hidden]) + .askv .askmic:not(.live) { width: 3.6rem; height: 3.6rem; }
+html.easy .topic, html.easy .ltile { border: 2px solid #000; } html.easy .badge, html.easy .dish, html.easy .mainlist, html.easy .addgrid button { border: 2px solid #000; } html.easy .bhead > b { font-size: 1.3rem; color: #000; } html.easy .addgrid button { color: #000; }
+html.easy .dish small, html.easy .mainlist small, html.easy .then, html.easy .nextday span, html.easy .ltile > small { color: #000; font-size: 1rem; } html.easy .nextday { grid-template-columns: 1fr; gap: 0; padding: 0.4rem 0; } html.easy .nextday span { white-space: normal; } html.easy .ltiles { grid-template-columns: 1fr; } html.easy .ltile { min-height: 0; } html.easy .addgrid { grid-template-columns: 1fr 1fr; } html.easy .addgrid button { flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+html.easy .tabbar.with-ask { grid-template-columns: 1fr 1.2fr 1.25fr 1fr 1fr; } html.easy .tabbar.with-ask button:not(.ask) { font-size: 0.78rem; }
+.addgrid:not([hidden]) + .askv form textarea { border: 1.5px solid var(--line); border-radius: 0.8rem; background: var(--paper); font-size: 1rem; padding: 0.75rem 0.9rem; text-align: left; }

@@ -17,6 +17,7 @@
     "express": "^4.22.3",
     "ical.js": "^2.2.1",
     "leaflet": "1.9",
+    "nodemailer": "^11.4.1",
     "sherpa-onnx-node": "^2.0.4"
   },
   "devDependencies": {

@@ -6,6 +6,8 @@ const fail = (message, status = 400) => { throw Object.assign(new Error(message)
 const str = (v, max = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const text = (v, max = 1000) => String(v ?? '').trim().slice(0, max);
 const random = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+const mail = v => { const e = String(v ?? '').trim().toLowerCase(); return e.length <= 120 && /^[^\s@<>"',;:()[\]\\]+@[^\s@<>"',;:()[\]\\]+\.[a-z0-9-]{2,}$/.test(e) ? e : null; };
+export { mail as email };
 export const newId = () => random(6);
 export const newKey = () => random(20);
 const DAY = 86400000, INVITE_DAYS = 14;
@@ -29,7 +31,13 @@ export const PERSON_COLORS = 8;
 
 export class Family {
   /** hooks: changed(families, people), and for trips: tripCreate, tripJoin, tripOpen, tripInfo, tripAdopt; calendars: calRefresh */
-  constructor(store, hooks = {}, now = () => Date.now()) { this.s = store; this.hooks = hooks; this.now = now; }
+  constructor(store, hooks = {}, now = () => Date.now(), owners = []) { this.s = store; this.hooks = hooks; this.now = now; this.owners = new Set(owners); }
+  byEmail(email) { return email ? this.s.all('person', p => p.email === email)[0] : undefined; }
+  /** Runs the app: decides which other families may start. */
+  owner(p) { return !!p.email && this.owners.has(p.email); }
+  mayStart(email) { return this.owners.has(email) || !!this.s.get('allowed', email); }
+  arrived(p) { if (!p.joined) { this.s.put('person', { ...p, joined: true }); this.changed(p.family); } return p.key; }
+  freeEmail(v) { const e = mail(v); if (!e) fail('Please check the email address'); if (this.byEmail(e)) fail('This email is already used in the app', 409); return e; }
   /** Later than anything before, so things keep the order in which they were added. */
   next() { this.last ??= Math.max(0, ...this.s.all('item').map(i => i.at)); return (this.last = Math.max(this.now(), this.last + 0.01)); }
   today() { return new Date(this.now()).toISOString().slice(0, 10); }
@@ -59,22 +67,22 @@ export class Family {
   listTouch(l) { this.changed(l.family, ...Object.keys(l.guests || {}).map(id => this.s.get('person', id)?.family).filter(Boolean)); }
 
   // ---------- people ----------
-  addPerson(family, { name, emoji, admin = false, joined = true }) {
+  addPerson(family, { name, emoji, admin = false, joined = true, email = null }) {
     name = str(name, 30);
     if (!name) fail('What is your name?');
     const mates = this.people(family);
     if (mates.some(p => p.name.toLowerCase() === name.toLowerCase())) fail(`${name} is already in this family`, 409);
     if (mates.length >= 20) fail('A family can have up to 20 people');
     const used = new Set(mates.map(p => p.color)), color = [...Array(PERSON_COLORS).keys()].find(c => !used.has(c)) ?? mates.length % PERSON_COLORS;
-    return this.s.put('person', { id: newId(), family, name, emoji: str(emoji, 8) || '🙂', color, admin, joined, key: newKey(), feed: newKey(), at: this.now() });
+    return this.s.put('person', { id: newId(), family, name, emoji: str(emoji, 8) || '🙂', color, admin, joined, email, key: newKey(), feed: newKey(), at: this.now() });
   }
-  signup({ name, family, emoji, tz }) {
+  signup({ name, family, emoji, tz, email = null }) {
     family = str(family, 40);
     if (!str(name, 30)) fail('What is your name?');
     if (!family) fail('What is your family called?');
     try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { tz = null; }
     const f = this.s.put('family', { id: newId(), name: family, tz: tz || 'Europe/Berlin', invite: newKey().slice(0, 24), inviteAt: this.now(), at: this.now() });
-    const me = this.addPerson(f.id, { name, emoji, admin: true });
+    const me = this.addPerson(f.id, { name, emoji, admin: true, email });
     this.groceries(me);
     return { key: me.key };
   }
@@ -94,7 +102,7 @@ export class Family {
     return x;
   }
   join(code, body) {
-    const f = this.invited(code), p = this.addPerson(f.id, body);
+    const f = this.invited(code), p = this.addPerson(f.id, { name: body.name, emoji: body.emoji, email: body.email || null });
     this.changed(f.id);
     return { key: p.key };
   }
@@ -163,9 +171,10 @@ export class Family {
     });
     const cals = this.s.all('calendar', c => c.family === me.family && (c.by === me.id || c.show !== 'me'));
     return {
-      me: { id: me.id, name: me.name, emoji: me.emoji, admin: me.admin, feed: me.feed },
+      me: { id: me.id, name: me.name, emoji: me.emoji, admin: me.admin, feed: me.feed, email: me.email || null, owner: this.owner(me) },
+      ...(this.owner(me) && { allowed: this.s.all('allowed').sort((a, b) => b.at - a.at).map(a => ({ email: a.id, started: !!this.byEmail(a.id) })) }),
       family: { id: f.id, name: f.name, tz: f.tz, ...(me.admin && { invite: this.now() - f.inviteAt < INVITE_DAYS * DAY ? f.invite : null }) },
-      people: people.map(({ id, name, emoji, color, admin, joined }) => ({ id, name, emoji, color, admin, joined })), names, lists,
+      people: people.map(({ id, name, emoji, color, admin, joined, email }) => ({ id, name, emoji, color, admin, joined, ...(me.admin && { email: email || null }) })), names, lists,
       events: this.s.all('event', e => e.family === me.family && (e.see !== 'me' || e.by === me.id)),
       calendars: cals.map(c => ({ id: c.id, by: c.by, name: c.by === me.id || c.show === 'all' ? c.name : 'Calendar', show: c.show, ...(c.by === me.id && { error: c.error || null, checked: c.checked || null }),
         events: (c.events || []).map(e => (c.by === me.id || c.show === 'all' ? e : { id: e.id, date: e.date, end: e.end, from: e.from, to: e.to, title: 'Busy' })) })),
@@ -193,10 +202,27 @@ const ROUTES = [
     this.s.put('person', { ...me, name, emoji: str(b.emoji, 8) || me.emoji }); this.changed(me.family);
   }),
   route('GET', '/me/key', function (me) { return { key: me.key }; }),
+  route('POST', '/me/renew', function (me) { const key = newKey(); this.s.put('person', { ...me, key, feed: newKey() }); return { key }; }), // signs out every other phone
+  // the owner of the app: which other families may start
+  route('POST', '/allowed', function (me, b) {
+    if (!this.owner(me)) fail('Only the owner of the app can do that', 403);
+    const id = this.freeEmail(b.email); if (!this.s.get('allowed', id)) this.s.put('allowed', { id, by: me.id, at: this.now() });
+    return { mail: ['start', id, { by: me.name }] };
+  }),
+  route('POST', '/allowed/remove', function (me, b) { if (!this.owner(me)) fail('Only the owner of the app can do that', 403); this.s.del('allowed', String(b.email)); }),
   // family admin
   route('PATCH', '/family', function (me, b) { this.admin(me); const f = this.s.get('family', me.family), name = str(b.name, 40); if (!name) fail('What is your family called?'); this.s.put('family', { ...f, name }); this.changed(f.id); }),
   route('POST', '/family/invite', function (me) { this.admin(me); const f = this.s.get('family', me.family); const invite = newKey().slice(0, 24); this.s.put('family', { ...f, invite, inviteAt: this.now() }); this.changed(f.id); return { invite }; }),
-  route('POST', '/people', function (me, b) { this.admin(me); const p = this.addPerson(me.family, { name: b.name, emoji: b.emoji, joined: false }); this.changed(me.family); return { id: p.id }; }),
+  route('POST', '/people', function (me, b) { this.admin(me); const email = b.email ? this.freeEmail(b.email) : null, p = this.addPerson(me.family, { name: b.name, emoji: b.emoji, joined: false, email }); this.changed(me.family);
+    return { id: p.id, ...(email && { mail: ['family', email, { by: me.name, family: this.s.get('family', me.family).name }] }) };
+  }),
+  route('POST', '/people/:id/mail', function (me, b, id) { // gives somebody an email to sign in with, or sends the invitation again
+    this.admin(me); const p = this.s.get('person', id);
+    if (!p || p.family !== me.family) fail('This person is not in your family', 404);
+    if (p.email && b.email && mail(b.email) !== p.email) fail(`${p.name} can only change it on their own phone`, 403);
+    const email = p.email || this.freeEmail(b.email); if (!p.email) { this.s.put('person', { ...p, email }); this.changed(me.family); }
+    return { mail: ['family', email, { by: me.name, family: this.s.get('family', me.family).name }] };
+  }),
   route('POST', '/people/:id/link', function (me, b, id) { // a fresh personal link; the old one stops working
     this.admin(me); const p = this.s.get('person', id);
     if (!p || p.family !== me.family) fail('This person is not in your family', 404);

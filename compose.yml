@@ -9,7 +9,14 @@ services:
     environment:
       TRIP_CODE: ${TRIP_CODE:?set TRIP_CODE in .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      # Family app: sign-in codes by mail; OWNER_EMAIL decides which other families may start
+      PUBLIC_URL: https://${DOMAIN}
+      OWNER_EMAIL: ${OWNER_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       GLM_API_KEY: ${GLM_API_KEY:-}
       GLM_BASE_URL: ${GLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}
       GLM_MODEL: ${GLM_MODEL:-glm-5.3}

@@ -6,13 +6,13 @@ With an easy view for low vision and a voice assistant. AI by GLM (Z.ai), option
 
 ## Family app
 
-`/home` is the everyday part: a shared **calendar**, **meals** whose ingredients land on the groceries, **lists** (IKEA, DM, camper, renovation…) and all your **trips**. Each trip opens the trip planner described below, with its own data.
+`/home` is the everyday part: a shared **calendar**, **meals** whose ingredients land on the groceries, **lists** (IKEA, DM, camper, renovation…) and your **trips**. Each trip opens the trip planner described below, with its own data.
 
-- **Sign up**: name and family name, no password. Others join by invitation link. "Use the app on another device" gives your own link; a family admin can renew it for a lost phone.
+- **Sign in**: your email and a 6-digit code, no password. `OWNER_EMAIL` runs the app and allows other emails to start their own family (Settings → Other families). Family admins invite their people by email or with a link; children without email get a personal link.
 - **Rights**: lists and entries belong to the family or only to you. A list can be shared with one person or, by link, with people of other families: to change or only to look. Admins invite, remove and rename, but never see private things.
 - **Calendars**: Outlook / Microsoft 365, Google and iCloud by their ICS link, checked every 15 minutes; each person decides whether the family sees everything, only "Busy" or nothing. The other way round, everyone has a link to subscribe to the family calendar.
 - **Ask**: understands calendar, meals, lists and trips, nothing else. The AI can only pick from fixed actions, its own words are never shown, and there is a limit per person.
-- `SIGNUP_CODE` limits who can start a new family. Data: `data/home.db` and one file per trip in `data/trips/`.
+- Needs a mail account: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`. Data: `data/home.db` and one file per trip in `data/trips/`.
 
 ## Getting started in the app
 
