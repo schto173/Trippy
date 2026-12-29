@@ -6,6 +6,7 @@ import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl,
 import { dayStops, dayRoute, homes, numbers, inOrder, townOf } from './day.js';
 import { dishName, chefkochSearch, siteOf } from './recipes.js';
 import { isFood, planKind, slotsOf } from './kinds.js';
+import { isBuy, balances, settle, euro, toCents } from './costs.js';
 import { setupSpeech, speak as talk, hush, listen, canListen } from './speech.js';
 import { komootRoute, isHike, komootFind } from './komoot.js';
 
@@ -63,8 +64,8 @@ setEasy(isEasy());
 
 // ---------- views follow the date: planning before the trip, Today first during it ----------
 const MODE_TABS = {
-  planning: [['ideas', 'idea', 'Ideas'], ['plan', 'plan', 'Plan'], ['bring', 'bring', 'Bring'], ['map', 'map', 'Map']],
-  trip: [['today', 'sun', 'Today'], ['plan', 'plan', 'Plan'], ['bring', 'bring', 'Bring'], ['map', 'map', 'Map'], ['ideas', 'idea', 'Ideas']],
+  planning: [['ideas', 'idea', 'Ideas'], ['plan', 'plan', 'Plan'], ['bring', 'list', 'Lists'], ['map', 'map', 'Map']],
+  trip: [['today', 'sun', 'Today'], ['plan', 'plan', 'Plan'], ['bring', 'list', 'Lists'], ['map', 'map', 'Map'], ['ideas', 'idea', 'Ideas']],
 };
 function autoMode() {
   const days = S ? tripDays() : [];
@@ -118,11 +119,12 @@ function dictate(textarea, btn) {
 
 // ---------- api ----------
 async function api(method, path, body) {
-  if (DEMO) return window.DEMO_API(method, path, body && JSON.parse(JSON.stringify(body)));
+  if (DEMO) return window.DEMO_API(method, path, body instanceof Blob ? body : body && JSON.parse(JSON.stringify(body)));
+  const photo = body instanceof Blob;
   const res = await fetch(path, {
     method,
-    headers: { 'Content-Type': 'application/json', 'x-token': store.token || '' },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { 'Content-Type': photo ? body.type : 'application/json', 'x-token': store.token || '' },
+    body: photo ? body : body ? JSON.stringify(body) : undefined,
   }).catch(() => { throw new Error('No connection, try again when you have signal'); });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/api/join') { store.token = null; S = null; ls.del('state'); render(); throw new Error(data.error || 'Please join again'); }
@@ -249,7 +251,11 @@ const paired = () => myGroup().length > 1;
 const personal = () => personalList(S.bring, S.packed || []);
 const iPacked = (name, id = S.me) => (S.packed || []).some(p => p.member_id === id && p.item === itemKey(name));
 const tickItem = (name, id = S.me) => api('POST', '/api/packed', { item: name, member_id: id, packed: !iPacked(name, id) });
-const eachSwitch = (attr, on) => `<button type="button" class="eachsw ${on ? 'on' : ''}" ${attr} aria-pressed="${!!on}">${icon(on ? 'users' : 'bring')} ${on ? 'Each person' : 'One for all'}</button>`;
+// where a thing comes from: the shopping list, somebody's home, or everyone has their own
+const HOW = [['buy', 'We buy it'], ['home', 'From home'], ['each', 'Each person']];
+const howOf = b => (b.each ? 'each' : isBuy(b) ? 'buy' : 'home');
+const howBody = v => ({ each: v === 'each', buy: v === 'each' ? null : v === 'buy' ? 1 : 0 });
+const howSelect = (attr, b) => `<select class="how" ${attr} aria-label="Where ${esc(b.item)} comes from">${opts(HOW, howOf(b))}</select>`;
 const myVote = i => i.votes.find(v => v.member_id === S.me) || { value: 0, star: 0 };
 function similarIdeas(title) {
   const GENERIC = new Set(['night', 'evening', 'morning', 'afternoon', 'dinner', 'lunch', 'breakfast', 'walk', 'visit', 'trip', 'with', 'tour', 'house', 'airbnb', 'cook', 'abend', 'soir', 'soirée', 'winter', 'day', 'the', 'and']);
@@ -700,21 +706,19 @@ function photoSheet(i) {
 function needsBlock(i) {
   const needs = S.bring.filter(b => b.idea_id === i.id);
   const shared = needs.filter(b => !b.each);
-  const covered = shared.filter(b => b.assignee_id != null).length;
-  const open = shared.filter(b => b.assignee_id == null).length;
+  const covered = shared.filter(b => (isBuy(b) ? b.done : b.assignee_id != null)).length;
   if (!needs.length) return ''; // most things need nothing; "+ To bring" sits with the links
   if (i.kind === 'food' && needs.length > 4) {
-    const buyers = [...new Set(needs.map(b => b.assignee_id).filter(Boolean))];
+    const left = shared.filter(b => !b.done).length;
     return `<div class="needs">
-      <div class="needs-head">${icon('cart')} ${needs.length} ingredients <span class="count">${open ? `${open} not covered yet` : `all covered by ${buyers.map(face).join('')}`}</span></div>
+      <div class="needs-head">${icon('cart')} ${needs.length} ingredients <span class="count">${left ? `${left} still to get` : 'we have everything'}</span></div>
       <div class="row wrap" style="margin-top:0.45rem">
-        ${open ? `<button class="btn small ember" data-buy-all="${i.id}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} buy all ${open === needs.length ? '' : `${open} open `}</button>` : ''}
         <button class="btn small light" data-needs-edit="${i.id}">${icon('list')} Show list</button>
       </div>
     </div>`;
   }
   return `<div class="needs">
-    <div class="needs-head">${icon(i.kind === 'food' ? 'cart' : 'bring')} ${i.kind === 'food' ? 'Ingredients' : 'What we need'} ${needs.length ? `${shared.length ? `<span class="count">${covered} of ${shared.length} covered</span>` : ''}` : ''}</div>
+    <div class="needs-head">${icon(i.kind === 'food' ? 'cart' : 'bring')} ${i.kind === 'food' ? 'Ingredients' : 'What we need'} ${needs.length ? `${shared.length ? `<span class="count">${covered} of ${shared.length} sorted</span>` : ''}` : ''}</div>
     <div class="needs-chips">
       ${needs.map(b => {
         if (b.each) {
@@ -722,6 +726,8 @@ function needsBlock(i) {
           return `<button class="need ${on ? 'taken mine' : ''}" data-pack="${esc(b.item)}" aria-pressed="${on}" aria-label="${esc(b.item)}: everyone needs their own, ${on ? 'you have it' : 'tap when you have yours'}">
             <span class="who">${icon(on ? 'check' : 'users')}</span>${esc(b.item)} <small>each</small></button>`;
         }
+        if (isBuy(b)) return `<button class="need ${b.done ? 'taken' : ''}" data-got="${b.id}" aria-pressed="${!!b.done}" aria-label="${esc(b.item)}: ${b.done ? 'we have it' : 'on the shopping list, tap when we have it'}">
+          <span class="who">${icon(b.done ? 'check' : 'cart')}</span>${esc(b.item)}${b.qty ? ` <small>${esc(b.qty)}</small>` : ''}</button>`;
         const who = b.assignee_id ? member(b.assignee_id) : null;
         const mineB = b.assignee_id != null && inGroup(b.assignee_id);
         return `<button class="need ${who ? 'taken' : ''} ${mineB ? 'mine' : ''}" data-need="${b.id}" aria-label="${esc(b.item)}: ${who ? `${esc(who.name)} brings it${mineB ? ', tap to give back' : ''}` : 'nobody yet, tap to bring it'}">
@@ -741,15 +747,15 @@ function needsSheet(ideaId) {
     <div class="card" style="padding:0.25rem 0.9rem">
       ${needs.length ? needs.map(b => `<div class="need-edit">
         <div class="need-row"><input class="grow" data-edit="${b.id}" data-f="item" value="${esc(b.item)}" aria-label="Item"><input class="qty" data-edit="${b.id}" data-f="qty" value="${esc(b.qty)}" placeholder="Amount" aria-label="How much ${esc(b.item)}"><button class="icon-only" data-s-del="${b.id}" aria-label="Remove ${esc(b.item)}">${icon('trash')}</button></div>
-        <div class="row">${eachSwitch(`data-s-each="${b.id}"`, b.each)}
-          <span class="muted grow">${b.each ? 'on everyone’s list' : b.assignee_id ? `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name)}` : ''}</span>
-          ${b.each ? '' : b.assignee_id == null ? `<button class="btn small light" data-s-claim="${b.id}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring it</button>` : inGroup(b.assignee_id) ? `<button class="btn small ghost" data-s-unclaim="${b.id}">Give back</button>` : ''}</div>
+        <div class="row">${howSelect(`data-s-how="${b.id}"`, b)}
+          <span class="muted grow">${b.each ? 'on everyone’s list' : isBuy(b) ? (b.done ? 'we have it' : '') : b.assignee_id ? `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name)}` : ''}</span>
+          ${b.each || isBuy(b) ? '' : b.assignee_id == null ? `<button class="btn small light" data-s-claim="${b.id}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring it</button>` : inGroup(b.assignee_id) ? `<button class="btn small ghost" data-s-unclaim="${b.id}">Give back</button>` : ''}</div>
       </div>`).join('') : '<p class="muted">Nothing listed yet.</p>'}
     </div>
-    ${needs.filter(b => !b.each && b.assignee_id == null).length > 1 ? `<button class="btn light block" id="n-all" style="margin-bottom:0.4rem">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring everything still open</button>` : ''}
+    ${needs.filter(b => !b.each && !isBuy(b) && b.assignee_id == null).length > 1 ? `<button class="btn light block" id="n-all" style="margin-bottom:0.4rem">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring everything still open</button>` : ''}
     <label for="n-text">Add items (separate with commas)</label>
     <div class="row"><input id="n-text" placeholder="e.g. sledges, warm gloves, thermos"><button class="mic" id="n-mic" style="background:var(--tint)" aria-label="Start talking">${icon('mic')}</button></div>
-    <label class="check-row"><input type="checkbox" id="n-mine"> ${paired() ? 'We' : 'I'} bring these</label>
+    <label class="check-row"><input type="checkbox" id="n-mine"> ${paired() ? 'We' : 'I'} bring these from home</label>
     <div class="actions">
       ${S.ai ? `<button class="btn light" id="n-ai">${icon('sparkle')} Suggest</button>` : ''}
       <button class="btn ember" id="n-add">${icon('add')} Add</button>
@@ -763,19 +769,18 @@ function needsSheet(ideaId) {
       await api('PATCH', `/api/bring/${x.dataset.edit}`, { [x.dataset.f]: x.value.trim() }).catch(e => toast(e.message, true));
       await refresh();
     });
-    el.querySelectorAll('[data-s-each]').forEach(x => x.onclick = async () => {
-      const b = needs.find(n => n.id === Number(x.dataset.sEach));
-      await api('PATCH', `/api/bring/${b.id}`, { each: !b.each }).catch(e => toast(e.message, true));
+    el.querySelectorAll('[data-s-how]').forEach(x => x.onchange = async () => {
+      await api('PATCH', `/api/bring/${x.dataset.sHow}`, howBody(x.value)).catch(e => toast(e.message, true));
       reopen();
     });
     el.querySelectorAll('[data-s-del]').forEach(b => b.onclick = async () => { await api('DELETE', `/api/bring/${b.dataset.sDel}`).catch(e => toast(e.message, true)); reopen(); });
-    $('#n-all', el)?.addEventListener('click', async () => { for (const b of needs.filter(x => !x.each && x.assignee_id == null)) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); reopen(); });
+    $('#n-all', el)?.addEventListener('click', async () => { for (const b of needs.filter(x => !x.each && !isBuy(x) && x.assignee_id == null)) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); reopen(); });
     const ta = $('#n-text', el);
     ta.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#n-add', el).click(); } };
     $('#n-mic', el).onclick = e => dictate(ta, e.currentTarget);
     $('#n-add', el).onclick = async () => {
       const items = ta.value.split(/,|;|\n|\band\b|\bund\b|\bet\b/i).map(x => x.trim()).filter(Boolean)
-        .map(item => ({ item: item[0].toUpperCase() + item.slice(1), idea_id: ideaId, assignee_id: $('#n-mine', el).checked ? S.me : null, category: isFood(i.kind) ? 'food' : 'gear' }));
+        .map(item => ({ item: item[0].toUpperCase() + item.slice(1), idea_id: ideaId, assignee_id: $('#n-mine', el).checked ? S.me : null, ...($('#n-mine', el).checked && { buy: 0 }), category: isFood(i.kind) ? 'food' : 'gear' }));
       if (!items.length) return toast('Type or say what is needed', true);
       try { await api('POST', '/api/bring', { items }); toast(`Added ${items.length}`); } catch (e) { return toast(e.message, true); }
       reopen();
@@ -1148,7 +1153,7 @@ function planTipsLocal() {
   const seen = new Map();
   for (const x of S.schedule) if (x.idea_id) { if (seen.has(x.idea_id)) tips.push({ id: `twice-${x.id}`, text: `${byIdea(x.idea_id)?.title} is planned twice.`, go: x.date }); seen.set(x.idea_id, x); }
   for (const id of planned) {
-    const open = S.bring.filter(b => b.idea_id === id && !b.each && b.assignee_id == null);
+    const open = S.bring.filter(b => b.idea_id === id && !b.each && !isBuy(b) && b.assignee_id == null);
     if (open.length) tips.push({ id: `needs-${id}-${open.length}`, text: `${byIdea(id)?.title}: nobody brings ${open.map(b => b.item).join(', ')} yet.`, bring: true });
   }
   return [...tips, ...(S.ai_tips || [])];
@@ -1192,7 +1197,9 @@ function planItem(x) {
 }
 
 // ----- Bring tab -----
+const tick = b => `<button class="check ${b.done ? 'on' : ''}" data-got="${b.id}" aria-pressed="${!!b.done}" aria-label="${esc(b.item)}: ${b.done ? 'we have it' : 'not yet'}">${b.done ? icon('check') : ''}</button>`;
 function bringRow(b, mode) {
+  if (isBuy(b)) mode = 'buy';
   const forIdea = b.idea_id && S.ideas.find(i => i.id === b.idea_id);
   // one quiet line: how much, what for, who
   const info = [
@@ -1201,30 +1208,198 @@ function bringRow(b, mode) {
     mode === 'mine' && b.assignee_id !== S.me && `${face(b.assignee_id)} ${esc(member(b.assignee_id)?.name || '')}`,
   ].filter(Boolean).join(' · ');
   const text = `<div class="grow" data-bedit="${b.id}" role="button" tabindex="0" aria-label="${esc(b.item)}, edit"><div class="t">${esc(b.item)}</div>${info ? `<div class="muted">${info}</div>` : ''}</div>`;
+  if (mode === 'buy') return `
+    <div class="bring-row ${b.done ? 'done' : ''}">${tick(b)}${text}${b.done && (b.done_by || b.assignee_id) ? `<span class="muted" aria-label="${esc(member(b.done_by || b.assignee_id)?.name)} has it">${face(b.done_by || b.assignee_id)}</span>` : ''}</div>`;
   if (mode === 'mine') return `
     <div class="bring-row ${b.done ? 'done' : ''}">
-      <button class="check ${b.done ? 'on' : ''}" data-bdone="${b.id}" aria-pressed="${!!b.done}" aria-label="${esc(b.item)}: ${b.done ? 'got it' : 'not yet'}">${b.done ? icon('check') : ''}</button>
+      ${tick(b)}
       ${text}
     </div>`;
   if (mode === 'open') return `
     <div class="bring-row">
+      ${tick(b)}
       ${text}
       <button class="btn small light" data-claim="${b.id}" aria-label="${paired() ? 'We' : 'I'} bring ${esc(b.item)}">${icon('hand')} ${paired() ? 'We’ll' : 'I’ll'} bring it</button>
     </div>`;
   return `
     <div class="bring-row ${b.done ? 'done' : ''}">
-      <span class="check ro ${b.done ? 'on' : ''}" role="img" aria-label="${b.done ? 'done' : 'not yet'}">${b.done ? icon('check') : ''}</span>
+      ${tick(b)}
       ${text}
       <button class="avatar-btn" data-bwho="${b.id}" aria-label="Brought by ${esc(member(b.assignee_id)?.name || 'nobody')}, change">${b.assignee_id ? face(b.assignee_id) : icon('hand')}</button>
     </div>`;
 }
 
 const off = i => i?.archived && !i.hidden; // hidden ones belong to the plan, so they count
+const LISTS = [['buy', 'cart', 'Shopping'], ['home', 'bring', 'Bring'], ['costs', 'euro', 'Costs']];
 function renderBring(view) {
+  const part = ui.list || 'buy';
+  view.innerHTML = `<div class="seg" role="tablist">${LISTS.map(([id, ic, label]) => `<button role="tab" data-list="${id}" aria-selected="${id === part}">${icon(ic)} ${label}</button>`).join('')}</div><div id="list-part"></div>`;
+  ({ buy: renderShopping, home: renderHome, costs: renderCosts })[part]($('#list-part', view));
+}
+
+/** What we buy together. Nobody is in charge of an item, whoever has it ticks it. */
+function renderShopping(view) {
+  const planned = new Set(S.schedule.map(x => x.idea_id).filter(Boolean));
+  const groups = new Map();
+  for (const b of S.bring.filter(isBuy)) {
+    const i = b.idea_id && S.ideas.find(x => x.id === b.idea_id), dish = !i && b.note?.match(/^for (.+)/i)?.[1];
+    if (off(i) && !b.done) continue;
+    const key = i ? `i${i.id}` : dish ? `d${dish.toLowerCase()}` : '';
+    const g = groups.get(key) || { key, name: i?.title || dish || '', maybe: !!i && !planned.has(i.id),
+      cat: i ? (isFood(i.kind) || i.kind === 'restaurant' ? 'Cooking' : 'Activities') : dish || b.category === 'food' ? 'Cooking' : 'Other', items: [] };
+    if (!key && b.category !== 'food') { const o = groups.get('other') || { key: 'other', name: '', cat: 'Other', items: [] }; o.items.push(b); groups.set('other', o); continue; }
+    g.items.push(b); groups.set(key, g);
+  }
+  const all = [...groups.values()], sure = all.filter(g => !g.maybe), maybe = all.filter(g => g.maybe && g.items.some(b => !b.done));
+  const have = all.flatMap(g => g.items).filter(b => b.done), left = sure.flatMap(g => g.items).filter(b => !b.done).length;
+  const card = g => {
+    const open = g.items.filter(b => !b.done);
+    return open.length ? `${g.name || (g.cat === 'Cooking' && sure.length > 1) ? `<div class="group-head">${esc(g.name || 'Other food')} <span class="count">${open.length}</span></div>` : ''}
+      <div class="card" style="padding:0.25rem 0.9rem">${open.map(b => bringRow({ ...b, idea_id: null, note: g.name ? null : b.note })).join('')}</div>` : '';
+  };
+  const cats = [['Cooking', 'cook'], ['Activities', 'hike'], ['Other', 'bring']];
+  view.innerHTML = `
+    <form class="row" id="buy-add"><label for="buy-text" class="sr">Add to the shopping list</label><input id="buy-text" class="grow" placeholder="Add milk, bread…" autocomplete="off" enterkeyhint="done">
+      <button type="button" class="mic" id="buy-mic" style="background:var(--tint)" aria-label="Start talking">${icon('mic')}</button><button class="btn light" aria-label="Add">${icon('add')}</button></form>
+    ${left ? '' : `<div class="empty">${icon('cart')}<p>${have.length ? 'We have everything.' : 'Nothing to buy yet.'}</p></div>`}
+    ${cats.map(([c, ic]) => { const html = sure.filter(g => g.cat === c).sort((a, b) => !a.name - !b.name).map(card).join(''); return html && `<div class="section-title">${icon(ic)} ${c}</div>${html}`; }).join('')}
+    <button class="btn ${left ? 'light' : ''} block" data-act="receipt" style="margin-top:0.9rem">${icon('camera')} Shopping done? Add the receipt</button>
+    ${maybe.length ? `<button class="btn ghost block" data-act="maybe" aria-expanded="${!!ui.maybeOpen}">${ui.maybeOpen ? 'Hide' : 'Show'} what ideas outside the plan would need</button>${ui.maybeOpen ? maybe.map(card).join('') : ''}` : ''}
+    ${have.length ? `<button class="btn ghost block" data-act="have" aria-expanded="${!!ui.haveOpen}">${ui.haveOpen ? 'Hide' : 'Show'} what we have (${have.length})</button>
+      ${ui.haveOpen ? `<div class="card" style="padding:0.25rem 0.9rem">${have.map(b => bringRow(b)).join('')}</div>` : ''}` : ''}`;
+  $('#buy-mic', view).onclick = e => dictate($('#buy-text', view), e.currentTarget);
+  $('#buy-add', view).onsubmit = async e => {
+    e.preventDefault();
+    const items = $('#buy-text', view).value.split(/,|;|\n/).map(x => x.trim()).filter(Boolean).map(x => ({ item: x[0].toUpperCase() + x.slice(1), category: 'food', buy: 1 }));
+    if (!items.length) return;
+    $('#buy-text', view).value = ''; $('#buy-text', view).blur();
+    await act(() => api('POST', '/api/bring', { items }), items.length > 1 ? `Added ${items.length}` : `Added ${items[0].item}`).catch(() => {});
+  };
+}
+
+// ----- Costs -----
+const units = () => { const { groups, singles } = splitGroups(S.members); return [...groups, ...singles.map(m => [m])].map(g => g.map(m => m.id)).sort((a, b) => b.includes(S.me) - a.includes(S.me)); };
+const names = ids => ids.map(id => member(id)?.name).filter(Boolean).join(' & ');
+const faces = ids => ids.map(face).join('');
+function renderCosts(view) {
+  const list = S.expenses || [], spent = list.filter(e => e.kind === 'cost'), pays = settle(list, S.members), us = myGroup();
+  view.innerHTML = `
+    <div class="row"><button class="btn ember grow" data-act="receipt">${icon('camera')} Add receipt</button><button class="btn light" data-act="cost">${icon('edit')} Type it in</button></div>
+    ${list.length ? `<div class="section-title">${icon('swap')} Who owes whom</div>
+    <div class="card">${pays.length ? pays.map((p, n) => { const mine = p.from.some(id => us.includes(id)) || p.to.some(id => us.includes(id)); return `<div class="owes">
+        <div class="grow"><b>${faces(p.from)} ${esc(names(p.from))}</b><div>${p.from.length > 1 ? 'owe' : 'owes'} ${faces(p.to)} ${esc(names(p.to))}</div></div>
+        <div class="sum"><b>${euro(p.cents)}</b>${mine ? `<button class="btn small light" data-payback="${n}">Paid back</button>` : ''}</div></div>`; }).join('') : `<p style="margin:0">${icon('check')} All even, nobody owes anything.</p>`}</div>
+    <div class="section-title">${icon('receipt')} Together ${euro(spent.reduce((n, e) => n + e.amount, 0))}</div>
+    <div class="card" style="padding:0.25rem 0.9rem">${list.map(e => `<div class="bring-row" data-cost="${e.id}" role="button" tabindex="0" aria-label="${esc(e.title)}, ${euro(e.amount)}, open">
+      <span class="kind-badge ${e.kind === 'payback' ? '' : 'food'}" style="width:2.2rem;height:2.2rem">${icon(e.kind === 'payback' ? 'swap' : e.photo ? 'receipt' : 'cart')}</span>
+      <div class="grow"><div class="t">${esc(e.title)}</div><div class="muted">${face(e.paid_by)} ${esc(member(e.paid_by)?.name)} ${e.kind === 'payback' ? `to ${esc(names(e.shares))}` : 'paid'}${e.shares.length < S.members.length && e.kind !== 'payback' ? ` · for ${faces(e.shares)}` : ''}</div></div>
+      <b>${euro(e.amount)}</b></div>`).join('')}</div>` : `<div class="empty">${icon('receipt')}<p>Take a photo of a receipt. The app shares the costs and shows who owes whom.</p></div>`}`;
+}
+
+/** Any photo -> a JPEG small enough to send on a bad connection, still readable. */
+async function shrink(file) {
+  const img = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => { throw new Error('This photo cannot be opened'); });
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error('This photo cannot be opened'))), 'image/jpeg', 0.8));
+}
+function takePhoto(camera) {
+  return new Promise(resolve => {
+    const f = document.createElement('input');
+    f.type = 'file'; f.accept = 'image/*'; f.id = 'photo-in'; f.hidden = true;
+    if (camera) f.setAttribute('capture', 'environment');
+    $('#photo-in')?.remove(); document.body.append(f);
+    f.onchange = () => { resolve(f.files[0] || null); f.remove(); };
+    f.click();
+  });
+}
+async function receipt(camera = true) {
+  const file = await takePhoto(camera);
+  if (!file) return;
+  try { costForm({}, await shrink(file)); } catch (e) { toast(e.message, true); }
+}
+
+function costForm(e = {}, photo = null) {
+  const isNew = !e.id, all = units(), had = new Set(e.shares || S.members.map(m => m.id));
+  const on = new Set(all.map((u, n) => (u.some(id => had.has(id)) ? n : -1)).filter(n => n >= 0)), touched = new Set();
+  let bought = [], pic = photo && URL.createObjectURL(photo);
+  sheet(`
+    <h2>${isNew ? 'Add costs' : e.kind === 'payback' ? 'Paid back' : 'Costs'}</h2>
+    <div id="c-pic">${pic ? `<img class="receipt" src="${pic}" alt="Your photo of the receipt">` : e.photo ? `<button class="btn light block" id="c-show">${icon('receipt')} Show the receipt</button>` : ''}</div>
+    <div id="c-ai" aria-live="polite"></div>
+    <div class="grid2">
+      <div><label for="c-sum">Amount in €</label><input id="c-sum" class="money" inputmode="decimal" autocomplete="off" value="${e.amount ? (e.amount / 100).toFixed(2) : ''}" placeholder="0.00"></div>
+      <div><label for="c-by">Who paid</label><select id="c-by">${opts(S.members.map(m => [m.id, `${m.emoji} ${m.name}`]), e.paid_by || S.me)}</select></div>
+    </div>
+    <label for="c-title">What for</label><input id="c-title" value="${esc(e.title)}" placeholder="Supermarket" autocomplete="off">
+    ${e.kind === 'payback' ? `<p class="muted">To ${esc(names(e.shares))}</p>` : `<label>Shared by</label><div class="chips wrap" id="c-who">${all.map((u, n) => `<button type="button" class="chip" data-u="${n}">${faces(u)} ${esc(names(u))} <b></b></button>`).join('')}</div>`}
+    <div id="c-bought"></div>
+    ${isNew && photo ? `<button class="linkbtn" id="c-other">Take another photo</button>` : isNew ? `<button class="linkbtn" id="c-gallery">${icon('image')} Pick a photo of the receipt</button>` : ''}
+    <div class="actions">${isNew ? '<button class="btn ghost" data-close>Cancel</button>' : `<button class="btn danger" id="c-del">${icon('trash')} Delete</button>`}<button class="btn ember" id="c-save">Save</button></div>
+  `, (el, close) => {
+    const sum = $('#c-sum', el), title = $('#c-title', el);
+    const shares = () => [...on].sort().flatMap(n => { const old = all[n].filter(id => had.has(id)); return !touched.has(n) && old.length ? old : all[n]; });
+    const draw = () => {
+      const cents = toCents(sum.value), who = shares();
+      el.querySelectorAll('[data-u]').forEach(b => {
+        const n = Number(b.dataset.u), yes = on.has(n), mine = who.filter(id => all[n].includes(id));
+        b.classList.toggle('on', yes); b.setAttribute('aria-pressed', yes);
+        $('b', b).textContent = yes && cents ? euro(mine.reduce((s, id) => s - balances([{ id: e.id || 0, amount: cents, paid_by: -1, shares: who }], S.members).get(id), 0)) : '';
+      });
+    };
+    draw(); sum.oninput = draw;
+    el.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { const n = Number(b.dataset.u); touched.add(n); on.has(n) ? on.delete(n) : on.add(n); draw(); });
+    const drawBought = () => {
+      $('#c-bought', el).innerHTML = bought.length ? `<label>Also tick off on the list</label><div class="needs-chips">${bought.map(b => `<button type="button" class="need ${b.on ? 'taken' : ''}" data-b="${b.id}" aria-pressed="${b.on}"><span class="who">${icon(b.on ? 'check' : 'x')}</span>${esc(b.item)}</button>`).join('')}</div>` : '';
+      el.querySelectorAll('[data-b]').forEach(x => x.onclick = () => { const b = bought.find(y => y.id === Number(x.dataset.b)); b.on = !b.on; drawBought(); });
+    };
+    if (photo && S.ai) {
+      const say = $('#c-ai', el);
+      say.innerHTML = '<p class="muted"><span class="spinner"></span> Reading the receipt… You can also type.</p>';
+      api('POST', '/api/ai/receipt', photo).then(r => {
+        if (!el.isConnected) return;
+        if (r.total && !sum.value) sum.value = (r.total / 100).toFixed(2);
+        if (r.shop && !title.value) title.value = r.shop;
+        if (r.date) e.date = r.date;
+        bought = r.bought.map(id => S.bring.find(b => b.id === id)).filter(b => b && !b.done).map(b => ({ id: b.id, item: b.item, on: true }));
+        say.innerHTML = `<p class="muted">${r.total ? 'Please check the amount.' : 'I can’t read the total. Please type it.'}</p>`;
+        draw(); drawBought();
+      }).catch(() => { if (el.isConnected) say.innerHTML = '<p class="muted">The receipt could not be read. Please type the amount.</p>'; });
+    }
+    $('#c-other', el)?.addEventListener('click', () => receipt());
+    $('#c-gallery', el)?.addEventListener('click', () => receipt(false));
+    $('#c-show', el)?.addEventListener('click', ev => busy(ev.currentTarget, 'Loading…', async () => {
+      const r = DEMO ? { url: (await api('GET', `/api/expenses/${e.id}/photo`)).url } : await fetch(`/api/expenses/${e.id}/photo`, { headers: { 'x-token': store.token } }).then(async x => { if (!x.ok) throw new Error('The photo could not be loaded'); return { url: URL.createObjectURL(await x.blob()) }; });
+      setTimeout(() => { $('#c-pic', el).innerHTML = `<img class="receipt big" src="${r.url}" alt="Photo of the receipt">`; });
+    }));
+    $('#c-save', el).onclick = ev => {
+      const body = { title: title.value.trim() || 'Shopping', amount: toCents(sum.value), paid_by: Number($('#c-by', el).value), shares: e.kind === 'payback' ? e.shares : shares(), kind: e.kind || 'cost', date: e.date || todayIso() };
+      if (!body.amount) { sum.focus(); return toast('How much was it?', true); }
+      if (!body.shares.length) return toast('Who is it for?', true);
+      busy(ev.currentTarget, 'Saving…', async () => {
+        const id = isNew ? (await api('POST', '/api/expenses', body)).id : (await api('PATCH', `/api/expenses/${e.id}`, body), e.id);
+        let lost = false;
+        if (photo) await api('PUT', `/api/expenses/${id}/photo`, photo).catch(() => { lost = true; });
+        for (const b of bought.filter(x => x.on)) await api('POST', `/api/bring/${b.id}/have`, { on: true }).catch(() => {});
+        ui.tab = 'bring'; ui.list = 'costs';
+        await refresh({ force: true }); close();
+        toast(lost ? 'Saved, but the photo did not get through' : `Saved: ${euro(body.amount)}`, lost);
+      });
+    };
+    $('#c-del', el)?.addEventListener('click', async () => {
+      if (!(await ask(`Delete “${e.title}” (${euro(e.amount)})?`))) return;
+      await act(() => api('DELETE', `/api/expenses/${e.id}`), 'Deleted').catch(() => {}); close();
+    });
+  });
+}
+
+/** What people bring from home. */
+function renderHome(view) {
   const ideaOf = b => b.idea_id && S.ideas.find(i => i.id === b.idea_id);
   const planned = new Set(S.schedule.map(x => x.idea_id).filter(Boolean));
   const group = myGroup();
-  const shared = S.bring.filter(b => !b.each);
+  const shared = S.bring.filter(b => !b.each && !isBuy(b));
   const mine = shared.filter(b => b.assignee_id != null && group.includes(b.assignee_id));
   const open = shared.filter(b => b.assignee_id == null && !off(ideaOf(b)));
   const own = personal().filter(r => !r.ideaIds.length || r.ideaIds.some(id => !off(S.ideas.find(i => i.id === id))) || r.ids.some(id => !S.bring.find(b => b.id === id).idea_id));
@@ -1268,7 +1443,7 @@ function renderBring(view) {
 
     <div class="section-title">${icon('list')} ${paired() ? 'We bring' : 'I bring'} <span class="count">${mineDone} of ${mine.length}</span></div>
     <div class="card" style="padding:0.25rem 0.9rem">
-      ${mine.length ? `<div class="progress"><div style="width:${(100 * mineDone) / mine.length}%"></div></div>${mine.map(b => bringRow(b, 'mine')).join('')}` : `<p class="muted">Nothing yet. Take something from “Still needed” below, or add what an activity needs on its idea card.</p>`}
+      ${mine.length ? `<div class="progress"><div style="width:${(100 * mineDone) / mine.length}%"></div></div>${mine.map(b => bringRow(b, 'mine')).join('')}` : `<p class="muted">Nothing yet. Tick or take something below.</p>`}
     </div>
 
     ${sure.length ? `<div class="section-title">${icon('hand')} Still needed <span class="count">${openCount(sure.reduce((n, k) => n + groups.get(k).length, 0))}</span></div>
@@ -1277,7 +1452,7 @@ function renderBring(view) {
       <button class="btn ghost block" data-act="maybe" aria-expanded="${!!ui.maybeOpen}">${ui.maybeOpen ? 'Hide' : 'Show'} ${openCount(maybe.reduce((n, k) => n + groups.get(k).length, 0))} for ${maybe.length} idea${maybe.length > 1 ? 's' : ''}</button>
       ${ui.maybeOpen ? maybe.map(groupCard).join('') : ''}` : ''}
 
-    <div class="section-title">${icon('users')} Everyone <span class="count">${allDone} of ${shared.length} packed</span></div>
+    <div class="section-title">${icon('users')} Everyone <span class="count">${allDone} of ${shared.length} there</span></div>
     ${rest.length ? `<button class="btn ghost block" data-act="others" ${byGroup.length ? '' : 'hidden'} aria-expanded="${ui.othersOpen}">${ui.othersOpen ? 'Hide' : 'Show'} what the others bring</button>` : ''}
     ${ui.othersOpen ? byGroup.map(ids => {
       const l = shared.filter(b => ids.includes(b.assignee_id));
@@ -1620,7 +1795,7 @@ async function saveNeeds(ideaId, before, rows) {
   for (const old of before) {
     const n = kept.get(old.id);
     if (!n) await api('DELETE', `/api/bring/${old.id}`);
-    else if (n.item !== old.item || (n.qty || '') !== (old.qty || '') || !n.each !== !old.each) await api('PATCH', `/api/bring/${old.id}`, { item: n.item.trim(), qty: n.qty || '', each: !!n.each });
+    else if (n.item !== old.item || (n.qty || '') !== (old.qty || '') || howOf(n) !== howOf(old)) await api('PATCH', `/api/bring/${old.id}`, { item: n.item.trim(), qty: n.qty || '', ...(howOf(n) !== howOf(old) && howBody(howOf(n))) });
   }
   const items = rows.filter(n => !n.id && n.item.trim()).map(n => ({ ...n, idea_id: ideaId, assignee_id: null }));
   if (items.length) await api('POST', '/api/bring', { items });
@@ -1683,7 +1858,7 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
     // a new recipe replaces the ingredients; what someone already said they bring stays
     const merged = () => {
       const hit = n => before.find(b => itemKey(b.item) === itemKey(n.item));
-      return [...draft.newNeeds.map(n => (hit(n) ? { ...hit(n), qty: n.qty } : n)), ...before.filter(b => b.assignee_id != null && !draft.newNeeds.some(n => hit(n) === b))];
+      return [...draft.newNeeds.map(n => (hit(n) ? { ...hit(n), qty: n.qty } : n)), ...before.filter(b => (b.assignee_id != null || b.done) && !draft.newNeeds.some(n => hit(n) === b))];
     };
     const rows = (draft.newNeeds ? merged() : draft.id ? before : draft.needs || []).map(n => ({ ...n }));
     if (!draft.id) draft.needs = rows;
@@ -1692,9 +1867,9 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
         <input class="grow" data-n="${k}" data-f="item" value="${esc(n.item)}" aria-label="Item">
         <input class="qty" data-n="${k}" data-f="qty" value="${esc(n.qty)}" placeholder="Amount" aria-label="How much ${esc(n.item)}">
         <button type="button" class="icon-only" data-rm="${k}" aria-label="Remove ${esc(n.item)}">${icon('trash')}</button></div>
-        <div style="margin:-0.1rem 0 0.5rem">${eachSwitch(`data-each="${k}"`, n.each)}</div>`).join('') || '<span class="muted">Nothing yet</span>';
+        <div style="margin:-0.1rem 0 0.5rem">${howSelect(`data-how="${k}"`, n)}</div>`).join('') || '<span class="muted">Nothing yet</span>';
       el.querySelectorAll('[data-n]').forEach(x => x.oninput = () => { rows[x.dataset.n][x.dataset.f] = x.value; });
-      el.querySelectorAll('[data-each]').forEach(b => b.onclick = () => { const n = rows[b.dataset.each]; n.each = n.each ? 0 : 1; drawNeeds(); });
+      el.querySelectorAll('[data-how]').forEach(x => x.onchange = () => Object.assign(rows[x.dataset.how], howBody(x.value)));
       el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { rows.splice(Number(b.dataset.rm), 1); drawNeeds(); });
     };
     const addNeed = () => {
@@ -1879,7 +2054,7 @@ function scheduleForm(x, toWhere = false) {
       try {
         const dish = x.title.replace(/^(cook|kochen|cuisiner)\s*:\s*/i, '');
         const r = await api('POST', '/api/ai/shopping', { dish, people: S.members.length || 4 });
-        previewBring(r.items.map(i => ({ ...i, category: 'food', assignee_id: x.cook_id, note: `for ${dish}` })), `Shopping: ${dish}`);
+        previewBring(r.items.map(i => ({ ...i, category: 'food', note: `for ${dish}` })), `Shopping: ${dish}`);
       } catch (err) { toast(err.message, true); b.textContent = 'Try again'; }
     });
   });
@@ -1889,12 +2064,12 @@ function previewBring(items, title = 'Add to the list', after = null) {
   if (!items.length) return toast('Nothing new to add', true);
   sheet(`
     <h2>${esc(title)}</h2>
-    <p class="muted">Untick what you don't need. Pick who brings it, or leave it open so someone can take it.</p>
+    <p class="muted">Untick what you don't need.</p>
     <div class="card" style="padding:0.25rem 0.9rem">
       ${items.map((b, n) => `<div class="bring-row">
         <button class="check on" data-pick="${n}" aria-pressed="true" aria-label="Keep ${esc(b.item)}">${icon('check')}</button>
         <div class="grow"><div class="t">${esc(b.item)}</div><div class="muted">${CATS[b.category] || ''}${b.qty ? ` · ${esc(b.qty)}` : ''}${b.note ? ` · ${esc(b.note)}` : ''}</div></div>
-        ${b.each ? `<span class="tag">${icon('users')} each person</span>` : `<select data-who="${n}" style="width:auto;max-width:8rem" aria-label="Who brings ${esc(b.item)}">${memberOpts(b.assignee_id, 'Open')}</select>`}
+        ${b.each ? `<span class="tag">${icon('users')} each person</span>` : isBuy(b) ? `<span class="tag">${icon('cart')} buy</span>` : `<select data-who="${n}" style="width:auto;max-width:8rem" aria-label="Who brings ${esc(b.item)}">${memberOpts(b.assignee_id, 'Open')}</select>`}
       </div>`).join('')}
     </div>
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="p-add">Add to list</button></div>
@@ -1946,16 +2121,19 @@ function bringForm(b = {}, all = [b.id]) { // all: the same "each person" thing 
       <div><label for="b-qty">Amount</label><input id="b-qty" value="${esc(b.qty)}" placeholder="1 kg"></div>
       <div><label for="b-cat">Category</label><select id="b-cat">${opts(Object.entries(CATS), b.category || 'other')}</select></div>
     </div>
-    <label for="b-each">Who needs it</label><select id="b-each">${opts([['', 'One is enough for everybody'], ['1', 'Each person brings their own']], b.each ? '1' : '')}</select>
-    <label for="b-who">Who brings it</label><select id="b-who">${memberOpts(b.assignee_id ?? (isNew ? '' : ''), 'Nobody yet (open)')}</select>
+    <label for="b-how">Where it comes from</label><select id="b-how">${opts([['buy', 'We buy it (shopping list)'], ['home', 'Somebody brings it from home'], ['each', 'Each person brings their own']], howOf(b))}</select>
+    <label for="b-who" data-home>Who brings it</label><select id="b-who" data-home>${memberOpts(b.assignee_id ?? (isNew ? '' : ''), 'Nobody yet (open)')}</select>
     <label for="b-note">Note</label><input id="b-note" value="${esc(b.note)}">
     <div class="actions">
       ${isNew ? '<button class="btn ghost" data-close>Cancel</button>' : `<button class="btn danger" id="b-del">${icon('trash')} Delete</button>`}
       <button class="btn ember" id="b-save">Save</button>
     </div>
   `, (el, close) => {
+    const how = $('#b-how', el), showWho = () => el.querySelectorAll('[data-home]').forEach(x => { x.hidden = how.value !== 'home'; });
+    how.onchange = showWho; showWho();
+    if (isNew && !b.how) $('#b-cat', el).onchange = () => { how.value = $('#b-cat', el).value === 'food' ? 'buy' : 'home'; showWho(); };
     $('#b-save', el).onclick = async () => {
-      const body = { item: $('#b-item', el).value.trim(), qty: $('#b-qty', el).value, category: $('#b-cat', el).value, assignee_id: Number($('#b-who', el).value) || null, note: $('#b-note', el).value, each: !!$('#b-each', el).value };
+      const body = { item: $('#b-item', el).value.trim(), qty: $('#b-qty', el).value, category: $('#b-cat', el).value, assignee_id: how.value === 'home' ? Number($('#b-who', el).value) || null : null, note: $('#b-note', el).value, ...howBody(how.value) };
       if (!body.item) return toast('What is it?', true);
       await act(() => isNew ? api('POST', '/api/bring', body) : Promise.all(all.map(id => api('PATCH', `/api/bring/${id}`, body))));
       close();
@@ -2313,9 +2491,16 @@ function screenSummary() {
     return `${live.length} ideas. ${todo.length ? `${todo.length} are waiting for your vote, for example ${todo[0].title}.` : 'You voted on all of them.'} Top ideas: ${live.slice(0, 3).map(i => i.title).join(', ')}.`;
   }
   if (tab === 'bring') {
-    const mine = S.bring.filter(b => !b.each && b.assignee_id != null && inGroup(b.assignee_id) && !b.done);
+    if (ui.list === 'costs') {
+      const pays = settle(S.expenses || [], S.members);
+      return `Together we spent ${euro((S.expenses || []).filter(e => e.kind === 'cost').reduce((n, e) => n + e.amount, 0))}. ${pays.map(p => `${names(p.from)} ${p.from.length > 1 ? 'owe' : 'owes'} ${names(p.to)} ${euro(p.cents)}.`).join(' ') || 'Nobody owes anything.'}`;
+    }
+    const planned = new Set(S.schedule.map(x => x.idea_id)), buy = S.bring.filter(b => isBuy(b) && !b.done && (!b.idea_id || planned.has(b.idea_id)));
+    const toBuy = buy.length ? `Still to buy: ${buy.map(b => b.item).join(', ')}.` : 'Nothing to buy.';
+    if ((ui.list || 'buy') === 'buy') return toBuy;
+    const mine = S.bring.filter(b => !b.each && !isBuy(b) && b.assignee_id != null && inGroup(b.assignee_id) && !b.done);
     const own = personal().filter(r => !r.packedBy.includes(S.me));
-    const open = S.bring.filter(b => !b.each && b.assignee_id == null);
+    const open = S.bring.filter(b => !b.each && !isBuy(b) && !b.done && b.assignee_id == null);
     return `${own.length ? `Your own things still to pack: ${own.map(r => r.item).join(', ')}.` : ''} ${mine.length ? `${paired() ? 'Your group still needs' : 'You still need'} to bring ${mine.map(b => b.item).join(', ')}.` : 'Nothing else left to bring.'} ${open.length ? `Nobody brings ${open.slice(0, 4).map(b => b.item).join(', ')}${open.length > 4 ? ' and more' : ''} yet.` : ''}`;
   }
   return '';
@@ -2334,11 +2519,12 @@ async function runAction(a) {
       // "each person" items are ticked for yourself
       if (b?.each) { if (iPacked(b.item) === (a.type === 'unclaim')) await tickItem(b.item); return; }
       if (a.type === 'claim') await api('POST', `/api/bring/${a.bring_id}/claim`);
-      else await api('PATCH', `/api/bring/${a.bring_id}`, a.type === 'done' ? { done: true } : { assignee_id: null, done: false });
+      else if (a.type === 'done') await api('POST', `/api/bring/${a.bring_id}/have`, { on: true });
+      else await api('PATCH', `/api/bring/${a.bring_id}`, { assignee_id: null, done: false });
       return;
     }
-    case 'add_need': await api('POST', `/api/bring`, { item: a.item, idea_id: a.idea_id, assignee_id: a.mine ? S.me : null }); return;
-    case 'add_bring': await api('POST', `/api/bring`, { item: a.item, assignee_id: a.mine ? S.me : null }); return;
+    case 'add_need': await api('POST', `/api/bring`, { item: a.item, idea_id: a.idea_id, assignee_id: a.mine ? S.me : null, category: a.category || (isFood(idea(a.idea_id)?.kind) ? 'food' : 'gear'), ...(a.mine && { buy: 0 }) }); return;
+    case 'add_bring': await api('POST', `/api/bring`, { item: a.item, assignee_id: a.mine ? S.me : null, category: a.category || 'other', ...(a.mine && { buy: 0 }) }); return;
     case 'plan': {
       const i = a.idea_id && idea(a.idea_id);
       await api('POST', '/api/schedule', { date: a.date, slot: a.slot, idea_id: a.idea_id || null, title: a.title || i?.title || 'Plan', kind: i ? planKind(i.kind) : a.kind || 'activity', participants: [] });
@@ -2387,7 +2573,7 @@ function describe(a) {
     case 'unclaim': return ['x', t('bring', a.bring_id, 'item'), "You don't bring it any more"];
     case 'done': return ['check', t('bring', a.bring_id, 'item'), 'Tick it off'];
     case 'add_need': return ['add', a.item, `For ${t('ideas', a.idea_id)}${a.mine ? ', you bring it' : ''}`];
-    case 'add_bring': return ['add', a.item, `On the bring list${a.mine ? ', you bring it' : ''}`];
+    case 'add_bring': return ['add', a.item, a.mine ? 'You bring it' : isBuy({ item: a.item, category: a.category }) ? 'On the shopping list' : 'On the bring list'];
     case 'plan': return ['plan', a.title || t('ideas', a.idea_id), when(a)];
     case 'move': { const x = S.schedule.find(y => y.id === a.schedule_id) || {}; return ['right', x.title, `Move to ${when({ date: a.date || x.date, slot: a.slot || x.slot })}`]; }
     case 'remove': { const x = S.schedule.find(y => y.id === a.schedule_id) || {}; return ['trash', x.title, `Take it off ${when(x)}`]; }
@@ -2476,7 +2662,7 @@ function assistant() {
 
 // ---------- events ----------
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button, [data-bedit], [data-open-item]');
+  const t = e.target.closest('button, [data-bedit], [data-open-item], [data-cost]');
   const inIdea = !!t?.closest('.ideasheet');
   if (!t || (t.closest('#sheet-root') && !inIdea) || e.target.closest('a')) return; // links inside a row just open
   const d = t.dataset;
@@ -2512,7 +2698,7 @@ document.addEventListener('click', async e => {
   if (d.sayIdea) {
     const i = S.ideas.find(x => x.id === Number(d.sayIdea));
     const nd = S.bring.filter(b => b.idea_id === i.id);
-    return speak(`${i.title}. ${i.description || ''} ${i.score} points.${nd.length ? ` We need: ${nd.map(b => `${b.item}, ${b.each ? 'everyone brings their own' : b.assignee_id ? `${member(b.assignee_id)?.name} brings it` : 'nobody yet'}`).join('; ')}.` : ''} ${!hasDogs() ? '' : i.dogs === 'yes' ? 'Dogs are allowed.' : i.dogs === 'no' ? 'No dogs.' : ''}`);
+    return speak(`${i.title}. ${i.description || ''} ${i.score} points.${nd.length ? ` We need: ${nd.map(b => `${b.item}, ${b.each ? 'everyone brings their own' : isBuy(b) ? (b.done ? 'we have it' : 'on the shopping list') : b.assignee_id ? `${member(b.assignee_id)?.name} brings it` : 'nobody yet'}`).join('; ')}.` : ''} ${!hasDogs() ? '' : i.dogs === 'yes' ? 'Dogs are allowed.' : i.dogs === 'no' ? 'No dogs.' : ''}`);
   }
   if (d.sayDetails) { const i = S.ideas.find(x => x.id === Number(d.sayDetails)); return speak(`${i.title}. ${i.details.replace(/\n/g, '. ')}`); }
   if (d.scheduleIdea) {
@@ -2545,10 +2731,17 @@ document.addEventListener('click', async e => {
   if (d.fill) return fillSheet(ui.day, d.fill);
   if (d.nudge) return nudge(S.schedule.find(x => x.id === Number(d.item)), Number(d.nudge));
   if (d.itemMenu) return scheduleForm(S.schedule.find(x => x.id === Number(d.itemMenu)), !!d.where);
-  if (d.bdone) {
-    const b = S.bring.find(x => x.id === Number(d.bdone));
-    const done = b.done ? 0 : 1;
-    return quick(() => { b.done = done; }, () => api('PATCH', `/api/bring/${b.id}`, { done: !!done }));
+  if (d.got) {
+    const b = S.bring.find(x => x.id === Number(d.got)), on = !b.done;
+    const set = v => { b.done = v ? 1 : 0; b.done_by = v ? S.me : null; if (v && !isBuy(b) && b.assignee_id == null) b.assignee_id = S.me; };
+    const free = b.assignee_id == null && !isBuy(b); // undo gives it back too
+    return quick(() => set(on), () => api('POST', `/api/bring/${b.id}/have`, { on }), on ? `We have it: ${b.item}` : '', on ? () => act(() => api('PATCH', `/api/bring/${b.id}`, { done: false, ...(free && { assignee_id: null }) })) : undefined);
+  }
+  if (d.list) { ui.list = d.list; $('main')?.scrollTo?.(0, 0); return render(); }
+  if (d.cost) return costForm(S.expenses.find(x => x.id === Number(d.cost)));
+  if (d.payback) {
+    const p = settle(S.expenses, S.members)[Number(d.payback)], pick = ids => (ids.includes(S.me) ? S.me : ids[0]);
+    return ask(`${names(p.from)} gave ${names(p.to)} ${euro(p.cents)}?`, 'Yes, paid').then(ok => ok && act(() => api('POST', '/api/expenses', { kind: 'payback', title: 'Paid back', amount: p.cents, paid_by: pick(p.from), shares: [pick(p.to)], date: todayIso() }), 'Paid back').catch(() => {}));
   }
   if (d.addlink) return stayLinkForm(stay(Number(d.addlink)));
   if (d.unlink) return ask('Remove this link for everyone?', 'Remove').then(ok => ok && act(() => api('DELETE', `/api/stay-links/${d.unlink}`), 'Removed'));
@@ -2564,10 +2757,6 @@ document.addEventListener('click', async e => {
     return toast(`${member(b.assignee_id)?.name} brings ${b.item}`);
   }
   if (d.needsEdit) return needsSheet(Number(d.needsEdit));
-  if (d.buyAll) {
-    const open = S.bring.filter(b => b.idea_id === Number(d.buyAll) && !b.each && b.assignee_id == null);
-    return act(async () => { for (const b of open) await api('POST', `/api/bring/${b.id}/claim`).catch(() => {}); }, `${open.length} items on your list now`);
-  }
   if (d.claim) {
     const b = S.bring.find(x => x.id === Number(d.claim));
     return quick(() => { b.assignee_id = S.me; }, () => api('POST', `/api/bring/${b.id}/claim`), `On your list: ${b.item}`, () => act(() => api('PATCH', `/api/bring/${b.id}`, { assignee_id: null })));
@@ -2598,6 +2787,9 @@ document.addEventListener('click', async e => {
       }, w.b ? 'Swapped' : 'Moved');
     }
     case 'maybe': ui.maybeOpen = !ui.maybeOpen; return render();
+    case 'have': ui.haveOpen = !ui.haveOpen; return render();
+    case 'receipt': return receipt();
+    case 'cost': return costForm();
     case 'others': ui.othersOpen = !ui.othersOpen; return render();
     case 'mic': return dictate($('#magic'), t);
     case 'manual-idea': return ideaForm({ title: $('#magic')?.value.trim() || '', kind: 'activity', dogs: 'unknown', weather: 'any' });

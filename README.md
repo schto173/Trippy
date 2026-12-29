@@ -14,20 +14,23 @@ to check, and can add a few starter ideas near your stays. Without AI you fill i
 ## What's in it
 
 **The view follows the date by itself** (preview the trip view under ⚙):
-- **Planning**: Ideas · Plan · Bring · Map
-- **On the trip**: Today · Plan · Bring · Map · Ideas
+- **Planning**: Ideas · Plan · Lists · Map
+- **On the trip**: Today · Plan · Lists · Map · Ideas
 
 **Ideas**
 - Paste a link, type, or talk. GLM turns it into a worked-out card: a recipe with every ingredient for your group size; parking and tips for an activity. Several ideas in one dictation get split up. The trip's settings (group size, dogs, notes) shape every AI answer.
 - 👍 / 👎 and one ⭐ must-do per stay. Score = 👍 − 👎 + 2×⭐. A progress card shows who hasn't voted yet.
-- **What we need** on every card: tap a chip to bring it. Dishes get "I'll buy all".
+- **What we need** on every card: tap a chip to bring it. Food goes on the shared shopping list.
 
 **Plan**
 - Every day has a fixed rhythm: **Breakfast · Morning · Lunch · Afternoon · Dinner · Evening**. Empty slots stay visible and have **Fill**, with top ideas or simple options (cook, eat out, picnic, chill, skip).
 - Weather per day and slot (sunny / cloudy / rain / snow) from Open-Meteo, a free service that needs no key.
 - Quiet tips: rain on an outdoor plan with a one-tap swap, an activity near the wrong stay, no dogs allowed (only if you bring dogs), missing things. The AI also checks the whole plan 30 s after the last change.
 
-**Bring**: My list (tick off) · Still needed, per activity (I'll bring it) · Only if we do it · Everyone.
+**Lists**:
+- **Shopping**: food and everything else you buy together, sorted by cooking and activities. Nobody is assigned; whoever has it ticks it, for everyone.
+- **Bring**: things from home. My own things · We bring · Still needed · Only if we do it · Everyone. Anyone can tick "it's here".
+- **Costs**: photograph a receipt; the AI reads the total and suggests what to tick off the list. Costs are split per person and settled per group (family), with as few payments as possible. The photos stay in your own database.
 
 **On the trip**: **Now / Next** by time of day, with a big **Navigate** button (Google Maps turn-by-turn) and **Navigate back** to where you stay.
 

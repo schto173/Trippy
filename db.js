@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { komootRoute } from './public/komoot.js';
 import { itemKey } from './public/group.js';
+import { isBuy } from './public/costs.js';
 import { townOf } from './public/day.js';
 import { isMapsLink } from './public/places.js';
 import { parseCoordsFromUrl } from './ai.js';
@@ -39,7 +40,7 @@ CREATE TABLE IF NOT EXISTS bring (
 
 const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'source_url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather', 'slots'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
-const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id', 'each'];
+const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id', 'each', 'buy', 'done_by'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
 
 /** Komoot and Google Maps links go to their own fields, wherever they were typed. */
@@ -68,6 +69,7 @@ const pick = (obj, fields) => {
   if (out.participants !== undefined && typeof out.participants !== 'string') out.participants = JSON.stringify(out.participants || []);
   if (out.done !== undefined) out.done = out.done ? 1 : 0;
   if (out.each !== undefined) out.each = out.each ? 1 : 0;
+  if (out.buy !== undefined) out.buy = out.buy == null ? null : out.buy ? 1 : 0;
   if (out.each) Object.assign(out, { assignee_id: null, done: 0 }); // everyone brings their own
   return out;
 };
@@ -108,6 +110,10 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'ai_key')) db.exec('ALTER TABLE members ADD COLUMN ai_key TEXT');
   // parts of the day an idea is good for, as "morning,afternoon"; empty = not sorted yet
   if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === 'slots')) db.exec('ALTER TABLE ideas ADD COLUMN slots TEXT');
+  // buy: 1 = shopping list, 0 = bring from home, empty = guessed (public/costs.js); done_by = who has it
+  for (const col of ['buy', 'done_by']) if (!db.prepare('PRAGMA table_info(bring)').all().some(c => c.name === col)) db.exec(`ALTER TABLE bring ADD COLUMN ${col} INTEGER`);
+  db.exec("CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'cost', title TEXT NOT NULL, amount INTEGER NOT NULL, paid_by INTEGER NOT NULL, shares TEXT NOT NULL, date TEXT, created_by INTEGER, created_at TEXT DEFAULT (datetime('now')))");
+  db.exec('CREATE TABLE IF NOT EXISTS receipts (expense_id INTEGER PRIMARY KEY, data BLOB NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS stay_links (id INTEGER PRIMARY KEY, stay_id INTEGER NOT NULL, url TEXT NOT NULL, title TEXT, note TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS packed (member_id INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (member_id, item))');
   for (const [col, type] of [['stay_id', 'INTEGER'], ['auto', 'TEXT'], ['pos', 'INTEGER']]) if (!db.prepare('PRAGMA table_info(schedule)').all().some(c => c.name === col)) db.exec(`ALTER TABLE schedule ADD COLUMN ${col} ${type}`);
@@ -168,9 +174,10 @@ export function openDb(path = ':memory:') {
     },
     /** Their votes and ticks go; what they took is open again. Ids get reused, so no trace may point at them. */
     removeMember(id) {
+      if (db.prepare('SELECT paid_by, shares FROM expenses').all().some(e => e.paid_by === id || JSON.parse(e.shares).includes(id))) throw Object.assign(new Error('They are part of the shared costs. Take them out of those first'), { status: 409 });
       for (const sql of [
         'DELETE FROM votes WHERE member_id = ?', 'DELETE FROM packed WHERE member_id = ?',
-        'UPDATE bring SET assignee_id = NULL, done = 0 WHERE assignee_id = ?', 'UPDATE bring SET created_by = NULL WHERE created_by = ?',
+        'UPDATE bring SET assignee_id = NULL, done = 0 WHERE assignee_id = ?', 'UPDATE bring SET created_by = NULL WHERE created_by = ?', 'UPDATE bring SET done_by = NULL WHERE done_by = ?', 'UPDATE expenses SET created_by = NULL WHERE created_by = ?',
         'UPDATE ideas SET created_by = NULL WHERE created_by = ?', 'UPDATE schedule SET created_by = NULL WHERE created_by = ?',
         'UPDATE schedule SET cook_id = NULL WHERE cook_id = ?', 'DELETE FROM members WHERE id = ?',
       ]) db.prepare(sql).run(id);
@@ -403,12 +410,50 @@ export function openDb(path = ':memory:') {
     /** Take an open item. Fails if someone else took it first (no silent overwrite). */
     claimBring(id, memberId) {
       const r = db.prepare('UPDATE bring SET assignee_id = ? WHERE id = ? AND (assignee_id IS NULL OR assignee_id = ?)').run(memberId, id, memberId);
-      if (r.changes) return;
+      if (r.changes) {
+        const b = db.prepare('SELECT * FROM bring WHERE id = ?').get(id);
+        if (isBuy(b)) update('bring', id, { buy: 0 }); // "I bring it" = it comes from home, no need to buy it
+        return;
+      }
       const b = db.prepare('SELECT b.item, m.name FROM bring b LEFT JOIN members m ON m.id = b.assignee_id WHERE b.id = ?').get(id);
       if (!b) throw Object.assign(new Error('Item not found'), { status: 404 });
       throw Object.assign(new Error(`${b.name} already brings ${b.item}`), { status: 409 });
     },
-    updateBring: (id, data) => update('bring', id, pick(data, BRING_FIELDS)),
+    updateBring(id, data, memberId = null) {
+      const d = pick(data, BRING_FIELDS);
+      if (d.done !== undefined && d.done_by === undefined) d.done_by = d.done ? memberId : null;
+      update('bring', id, d);
+    },
+    /** "I have it": bought, or brought from home. Things from home that nobody took yet become theirs. */
+    haveBring(id, memberId, on = true) {
+      const b = db.prepare('SELECT * FROM bring WHERE id = ?').get(id);
+      if (!b) throw Object.assign(new Error('Item not found'), { status: 404 });
+      if (b.each) throw new Error('Everyone brings their own of this');
+      if (!on) return void update('bring', id, { done: 0, done_by: null });
+      if (b.done) return; // somebody else was faster, they keep it
+      update('bring', id, { done: 1, done_by: memberId, ...(!isBuy(b) && b.assignee_id == null && { assignee_id: memberId }) });
+    },
+    // shared costs, in cents
+    checkExpense(data, old = {}) {
+      const known = new Set(db.prepare('SELECT id FROM members').all().map(m => m.id)), d = { ...old, ...data };
+      const amount = Number(d.amount), paid_by = Number(d.paid_by), shares = [...new Set((Array.isArray(d.shares) ? d.shares : []).map(Number))].filter(x => known.has(x));
+      if (!Number.isInteger(amount) || amount < 1 || amount > 10_000_000) throw new Error('How much was it?');
+      if (!known.has(paid_by)) throw new Error('Who paid?');
+      if (!shares.length) throw new Error('Who is it for?');
+      return { kind: d.kind === 'payback' ? 'payback' : 'cost', title: String(d.title || '').trim().slice(0, 80) || 'Shopping', amount, paid_by, shares: JSON.stringify(shares), date: /^\d{4}-\d\d-\d\d$/.test(d.date || '') ? d.date : null };
+    },
+    addExpense: (memberId, data) => insert('expenses', { ...api.checkExpense(data), created_by: memberId }),
+    updateExpense(id, data) {
+      const old = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id);
+      if (!old) throw Object.assign(new Error('Not found'), { status: 404 });
+      update('expenses', id, api.checkExpense(data, { ...old, shares: JSON.parse(old.shares) }));
+    },
+    deleteExpense(id) { db.prepare('DELETE FROM receipts WHERE expense_id = ?').run(id); db.prepare('DELETE FROM expenses WHERE id = ?').run(id); },
+    setReceipt(id, data) {
+      if (!db.prepare('SELECT 1 FROM expenses WHERE id = ?').get(id)) throw Object.assign(new Error('Not found'), { status: 404 });
+      db.prepare('INSERT INTO receipts (expense_id, data) VALUES (?, ?) ON CONFLICT (expense_id) DO UPDATE SET data = excluded.data').run(id, data);
+    },
+    receipt: id => db.prepare('SELECT data FROM receipts WHERE expense_id = ?').get(id)?.data,
     deleteBring: id => db.prepare('DELETE FROM bring WHERE id = ?').run(id),
 
     setSetting: (key, value) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value),
@@ -436,6 +481,7 @@ export function openDb(path = ':memory:') {
         schedule: db.prepare('SELECT * FROM schedule ORDER BY date, id').all()
           .map(s => ({ ...s, participants: JSON.parse(s.participants || '[]') })),
         bring: db.prepare('SELECT * FROM bring ORDER BY done, category, id').all(),
+        expenses: db.prepare('SELECT e.*, r.expense_id IS NOT NULL AS photo FROM expenses e LEFT JOIN receipts r ON r.expense_id = e.id ORDER BY e.date DESC, e.id DESC').all().map(e => ({ ...e, shares: JSON.parse(e.shares) })),
         packed: db.prepare('SELECT member_id, item FROM packed ORDER BY item, member_id').all(),
       };
     },

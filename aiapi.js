@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { IDEA_KINDS, KIND_HELP, DAY_SLOTS as SLOTS, SLOT_HELP, cleanSlots, planKind, slotsOf } from './public/kinds.js';
 import { isMapsLink } from './public/places.js';
 import { tryLocate } from './locate.js';
+import { euro, isBuy, settle } from './public/costs.js';
 
 export const aiKey = token => crypto.createHash('sha256').update(`trippy-ai:${token}`).digest('hex').slice(0, 32);
 /** The current key of a person ({ token, ai_key }). */
@@ -39,11 +40,12 @@ const IDEA = {
 const NEED = obj({
   item: S('What'), qty: S('Amount for the whole group'), category: S('Kind of item', { enum: ['food', 'gear', 'dogs', 'other'] }),
   each: { type: 'boolean', description: 'true = every person brings their own' },
+  buy: { type: 'boolean', description: 'true = on the shopping list we buy together, false = somebody brings it from home. Left out: food is bought, the rest brought' },
 }, ['item']);
 
 export const TOOLS = [
   { name: 'get_trip', title: 'Read the trip', readOnly: true, input: obj({}),
-    description: 'Overview of the trip: dates, stays, people, ideas with their votes, day plan, bring list, all with ids. Call this first, and again before you change something. Empty fields are left out. Descriptions, details and recipes: get_details.' },
+    description: 'Overview of the trip: dates, stays, people, ideas with their votes, day plan, shopping and bring list, shared costs, all with ids. Call this first, and again before you change something. Empty fields are left out. Descriptions, details and recipes: get_details.' },
   { name: 'get_details', title: 'Read ideas in full', readOnly: true, input: obj({ idea_ids: { type: 'array', maxItems: 20, items: I('From get_trip') }, plan_ids: { type: 'array', maxItems: 20, items: I('From get_trip, for entries without idea_id') } }),
     description: 'Description, details or recipe, links, needed things and cost of up to 20 ideas or plan entries.' },
   { name: 'add_ideas', title: 'Add ideas', input: obj({ ideas: { type: 'array', minItems: 1, maxItems: 20, items: obj({ ...IDEA, needs: { type: 'array', maxItems: 20, description: 'Special shared things it needs. For food: every ingredient with amounts. Usually empty for activities', items: NEED } }, ['title', 'kind']) } }, ['ideas']),
@@ -58,10 +60,10 @@ export const TOOLS = [
     description: 'Move an entry of the day plan. This is the plan of the whole group: only when the person asks for this change.' },
   { name: 'remove_from_plan', title: 'Take an entry off the plan', destructive: true, input: obj({ plan_id: I('From get_trip') }, ['plan_id']),
     description: 'Take an entry off the day plan; its idea stays. This is the plan of the whole group: only when the person asks for exactly this.' },
-  { name: 'add_bring', title: 'Add to the bring list', input: obj({ items: { type: 'array', minItems: 1, maxItems: 40, items: obj({ ...NEED.properties, idea_id: I('The idea it is for'), mine: { type: 'boolean', description: 'true = this person brings it' } }, ['item']) } }, ['items']),
-    description: 'Add things to the shared bring list. Skip the obvious (clothes, phones, dog leashes). Things that are already there are skipped.' },
+  { name: 'add_bring', title: 'Add to the bring list', input: obj({ items: { type: 'array', minItems: 1, maxItems: 40, items: obj({ ...NEED.properties, idea_id: I('The idea it is for'), mine: { type: 'boolean', description: 'true = this person brings it from home' } }, ['item']) } }, ['items']),
+    description: 'Add things to the shopping list (food, bought together) or to the list of things people bring from home. Skip the obvious (clothes, phones, dog leashes). Things that are already there are skipped.' },
   { name: 'update_bring', title: 'Take or tick off an item', input: obj({ bring_id: I('From get_trip'), action: S('take = this person brings it, give_back = not any more, got_it = packed or bought, not_yet = undo that', { enum: ['take', 'give_back', 'got_it', 'not_yet'] }) }, ['bring_id', 'action']),
-    description: 'Say that this person brings something, or tick it off. Only for this person, never for others.' },
+    description: 'Say that this person brings something from home, or tick it off. Things on the shopping list belong to everybody: use got_it when they are bought.' },
   { name: 'vote', title: "Pass on the person's vote", input: obj({ idea_id: I('From get_trip'), vote: S('Their opinion', { enum: ['like', 'dislike', 'none'] }), their_words: S('What the person said about this idea, word for word') }, ['idea_id', 'vote', 'their_words']),
     description: "Votes are for people, not for AIs. Only use this when the person told you their opinion about this one idea in this conversation. Never decide, guess or suggest a vote for them, never vote on ideas just because you added them, and never go through the list with a general instruction like 'vote for what I would like': ask them about each idea, or send them to the app." },
 ];
@@ -95,7 +97,7 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
     return out;
   };
   const needs = list => (Array.isArray(list) ? list : []).slice(0, 40).map(n => ({
-    item: str(n?.item, 80) || fail('Every item needs a name'), qty: str(n.qty, 60), category: oneOf(n.category, ['food', 'gear', 'dogs', 'other'], 'other', 'category'), each: n.each ? 1 : 0,
+    item: str(n?.item, 80) || fail('Every item needs a name'), qty: str(n.qty, 60), category: oneOf(n.category, ['food', 'gear', 'dogs', 'other'], 'other', 'category'), each: n.each ? 1 : 0, buy: typeof n.buy === 'boolean' ? n.buy : null,
   }));
   /** Pins are looked up afterwards: the search only allows one question a second. */
   const pin = async ids => {
@@ -129,7 +131,8 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
           liked_by: i.votes.filter(v => v.value > 0 || v.star).map(v => name(v.member_id)), disliked_by: i.votes.filter(v => v.value < 0).map(v => name(v.member_id)), can_be_planned: plannable(i),
         })),
         plan: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)).map(x => ({ id: x.id, date: x.date, slot: x.slot, title: x.title, idea_id: visible(st).some(i => i.id === x.idea_id) ? x.idea_id : null, ...(x.auto ? { fixed: true } : { note: x.note }) })),
-        bring: st.bring.map(b => ({ id: b.id, item: b.item, qty: b.qty, idea_id: b.idea_id, brought_by: b.each ? 'each person' : name(b.assignee_id), done: b.done ? true : null })),
+        costs: { total: euro(st.expenses.filter(e => e.kind === 'cost').reduce((n, e) => n + e.amount, 0)), who_owes: settle(st.expenses, st.members).map(p => `${p.from.map(name).join(' & ')} -> ${p.to.map(name).join(' & ')}: ${euro(p.cents)}`) },
+        bring: st.bring.map(b => ({ id: b.id, item: b.item, qty: b.qty, idea_id: b.idea_id, list: b.each ? 'each person brings their own' : isBuy(b) ? 'shopping' : 'from home', brought_by: b.each ? null : name(b.done_by || b.assignee_id), done: b.done ? true : null })),
       });
     },
     get_details(me, { idea_ids = [], plan_ids = [] } = {}) {
@@ -191,7 +194,7 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
       if (!Array.isArray(items) || !items.length) fail('items must be a list');
       if (items.length > 40) fail('At most 40 items at once');
       const st = db.state(), have = new Set(st.bring.map(b => `${norm(b.item)}|${b.idea_id || ''}`)), added = [], skipped = [];
-      const ready = needs(items).map((n, k) => ({ ...n, idea_id: items[k].idea_id == null ? null : ideaOf(st, items[k].idea_id).id, assignee_id: items[k].mine && !n.each ? me.id : null }));
+      const ready = needs(items).map((n, k) => ({ ...n, idea_id: items[k].idea_id == null ? null : ideaOf(st, items[k].idea_id).id, assignee_id: items[k].mine && !n.each ? me.id : null, ...(items[k].mine && !n.each && { buy: false }) }));
       for (const n of ready) {
         const key = `${norm(n.item)}|${n.idea_id || ''}`;
         if (have.has(key)) { skipped.push(n.item); continue; }
@@ -204,9 +207,10 @@ export function aiApi({ db, changed = () => {}, weather = async () => ({}) }) {
       if (!action) fail('action is missing');
       oneOf(action, ['take', 'give_back', 'got_it', 'not_yet'], null, 'action');
       if (b.each) fail('Everyone brings their own of this; people tick it off in the app');
+      if (isBuy(b) && (action === 'got_it' || action === 'not_yet')) { db.haveBring(b.id, me.id, action === 'got_it'); return { item: b.item, action }; }
       if (action === 'take') db.claimBring(b.id, me.id);
       else if (b.assignee_id !== me.id) fail(`${me.name} does not bring this`, 409);
-      else db.updateBring(b.id, action === 'give_back' ? { assignee_id: null, done: 0 } : { done: action === 'got_it' ? 1 : 0 });
+      else db.updateBring(b.id, action === 'give_back' ? { assignee_id: null, done: 0 } : { done: action === 'got_it' ? 1 : 0 }, me.id);
       return { item: b.item, action };
     },
     vote(me, { idea_id, vote, their_words } = {}) {

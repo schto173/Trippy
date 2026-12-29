@@ -1,3 +1,4 @@
+import { isBuy, toCents } from './public/costs.js';
 import { IDEA_KINDS, KIND_HELP, SLOT_HELP, cleanSlots, planKind, slotsOf } from './public/kinds.js';
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
@@ -420,6 +421,7 @@ Reply with JSON only: {"items":[{"item":"name","qty":"amount or null","category"
     category: ['food', 'gear', 'dogs', 'other'].includes(i.category) ? i.category : 'other',
     ...(i.each === true && { each: true }),
     assignee_id: i.each === true ? null : byName(i.who)?.id ?? null,
+    ...(i.each !== true && byName(i.who) && { buy: 0 }), // somebody brings it, so we don't buy it
   }));
 }
 
@@ -452,6 +454,7 @@ export function validateActions(actions, { ideas = [], schedule = [], bring = []
     if (a.type === 'navigate' && a.idea_id == null && a.schedule_id == null && a.stay_id == null) continue;
     const clean = { ...a };
     for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (clean[k] != null) clean[k] = Number(clean[k]);
+    if (clean.category && !['food', 'gear', 'dogs', 'other'].includes(clean.category)) delete clean.category;
     if (clean.type === 'vote') clean.value = Math.max(-1, Math.min(1, Math.trunc(Number(clean.value) || 0)));
     for (const k of ['item', 'title', 'description']) if (clean[k]) clean[k] = String(clean[k]).slice(0, 80);
     if (clean.type === 'plan') clean.kind = planKind(clean.kind) === 'activity' && ['meal', 'downtime'].includes(clean.kind) ? clean.kind : planKind(clean.kind);
@@ -487,15 +490,15 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
     `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}`,
     `Ideas: ${state.ideas.filter(i => !i.archived).map(i => `#${i.id} ${i.title} (${i.kind}, ${i.score} pts, good for ${slotsOf(i).join('/')})`).join('; ')}`,
     `Plan: ${state.schedule.map(x => `#${x.id} ${x.date} ${x.slot}: ${x.title}${x.idea_id ? ` [idea #${x.idea_id}]` : ''}`).join('; ') || 'empty'}`,
-    `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''}${b.each ? ' (everyone brings own)' : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
+    `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''}${b.each ? ' (everyone brings own)' : isBuy(b) ? (b.done ? ' (shopping list, we have it)' : ' (shopping list)') : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
   ].join('\n');
   const think = () => glmJson(
     `You are the voice assistant of a trip planner app, used by someone with low vision. Turn the spoken command into actions.
 The command comes from speech recognition: names of places, ideas, food and people are often misheard ("Honek" = Hohneck, "racklet" = raclette). Match them by sound with the names in the context and use the correct spelling. The user may speak any language; always answer in English.
 Actions (JSON objects with "type"):
 - vote {idea_id, value: 1 like | -1 dislike | 0 clear}; star {idea_id} (the user's must-do)
-- claim {bring_id} (user brings it); unclaim {bring_id}; done {bring_id} (packed / bought)
-- add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine}
+- claim {bring_id} (user brings it from home); unclaim {bring_id}; done {bring_id} (packed / bought / we have it)
+- add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine: true if the user brings it from home, category: food|gear|dogs|other} (without mine, food goes on the shared shopping list)
 - plan {date, slot: breakfast|morning|lunch|afternoon|dinner|evening, idea_id or null, title, kind: activity|meal|downtime} (breakfast, lunch, dinner are meals; if the user names no time, use a free part of the day the idea is good for)
 - move {schedule_id, date?, slot?}; remove {schedule_id}
 - add_idea {title, description, kind: activity|culture|home|restaurant|food} (${KIND_HELP})
@@ -574,4 +577,33 @@ export async function sortSlots(ideas) {
 Reply with JSON only: {"ideas":[{"id":1,"good_for":["morning","afternoon"]}]}`,
     ideas.map(i => `#${i.id} [${i.kind}] ${i.title}${i.duration ? ` | takes ${i.duration}` : ''}${i.description ? ` | ${String(i.description).slice(0, 200)}` : ''}${i.details ? ` | ${String(i.details).replace(/\s+/g, ' ').slice(0, 300)}` : ''}`).join('\n'));
   return new Map((ai.ideas || []).map(x => [Number(String(x?.id).replace('#', '')), cleanSlots(x?.good_for)]).filter(([, s]) => s));
+}
+
+/** Photo of a receipt -> { shop, total (cents), date, bought: ids from the shopping list }. Anything it cannot read is null. */
+export async function readReceipt({ jpeg, items = [] }) {
+  if (!aiEnabled()) throw new AiError('AI is not configured (GLM_API_KEY missing)');
+  const list = items.slice(0, 80);
+  const prompt = `This is a photo taken after shopping, usually of the receipt (German, French or English).
+- "total": the final amount paid, as a number. It stands at SUMME, Gesamt, Zu zahlen, TOTAL, Total TTC, A PAYER or next to the card payment. Not the cash given (Gegeben, Bar, Espèces), not the change (Rückgeld, Rendu), not a tax line, not a subtotal before discounts. null if you cannot read it clearly: never guess.
+- "shop": name of the shop, short. "date": YYYY-MM-DD or null.
+${list.length ? `- "bought": numbers from our shopping list that are clearly on the receipt. Translate and allow brands and abbreviations (Hackfl. = beef mince, Zwiebeln = onion), but leave out anything unsure.
+Our shopping list: ${list.map(b => `#${b.id} ${b.item}`).join('; ')}` : ''}
+Reply with JSON only: {"shop":"REWE","total":43.2,"date":"2026-12-29","bought":[12,15]}`;
+  let res;
+  try {
+    res = await fetch(`${GLM_BASE_URL}/chat/completions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.GLM_API_KEY}` },
+      body: JSON.stringify({ model: process.env.GLM_VISION_MODEL || 'glm-4.6v', temperature: 0.1, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${Buffer.from(jpeg).toString('base64')}` } }, { type: 'text', text: prompt }] }] }),
+      signal: AbortSignal.timeout(80000),
+    });
+  } catch (e) { throw new AiError(`AI unreachable: ${e.message}`); }
+  if (!res.ok) throw new AiError(`The photo could not be read (${res.status})`);
+  const r = extractJson((await res.json()).choices?.[0]?.message?.content) || {};
+  const total = typeof r.total === 'number' ? Math.round(r.total * 100) : toCents(r.total);
+  const ids = new Set(list.map(b => b.id));
+  return {
+    shop: r.shop && r.shop !== 'null' ? String(r.shop).slice(0, 60) : null, total: total > 0 && total <= 10_000_000 ? total : null,
+    date: /^\d{4}-\d\d-\d\d$/.test(r.date || '') ? r.date : null,
+    bought: [...new Set((Array.isArray(r.bought) ? r.bought : []).map(x => Number(String(x).replace('#', ''))))].filter(x => ids.has(x)),
+  };
 }

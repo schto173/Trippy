@@ -15,6 +15,7 @@ import { tripWeather } from './weather.js';
 import { photoQueue } from './images.js';
 import { startQueue } from './routes.js';
 import { startVoice } from './voice.js';
+import { isBuy } from './public/costs.js';
 import { aiApi, keyOf } from './aiapi.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -245,8 +246,26 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
     return { ids: items.map(i => db.addBring(req.me.id, i)) };
   }));
   app.post('/api/bring/:id/claim', wrap(req => { db.claimBring(id(req), req.me.id); }));
-  app.patch('/api/bring/:id', wrap(req => { db.updateBring(id(req), req.body); }));
+  app.patch('/api/bring/:id', wrap(req => { db.updateBring(id(req), req.body, req.me.id); }));
+  app.post('/api/bring/:id/have', wrap(req => { db.haveBring(id(req), req.me.id, req.body?.on !== false); }));
   app.delete('/api/bring/:id', wrap(req => { db.deleteBring(id(req)); }));
+
+  // Shared costs, each with the photo of its receipt
+  const picture = express.raw({ type: 'image/jpeg', limit: '6mb' });
+  const jpeg = req => { if (!Buffer.isBuffer(req.body) || req.body.length < 100 || req.body.readUInt16BE(0) !== 0xffd8) throw new Error('That is not a photo'); return req.body; };
+  app.post('/api/expenses', wrap(req => ({ id: db.addExpense(req.me.id, req.body || {}) })));
+  app.patch('/api/expenses/:id', wrap(req => { db.updateExpense(id(req), req.body || {}); }));
+  app.delete('/api/expenses/:id', wrap(req => { db.deleteExpense(id(req)); }));
+  app.put('/api/expenses/:id/photo', picture, wrap(req => { db.setReceipt(id(req), jpeg(req)); }));
+  app.get('/api/expenses/:id/photo', (req, res) => {
+    const data = db.receipt(id(req));
+    if (!data) return res.status(404).json({ error: 'No photo' });
+    res.set('Cache-Control', 'private, no-store').type('image/jpeg').send(Buffer.from(data));
+  });
+  app.post('/api/ai/receipt', picture, wrap(async req => {
+    const st = db.state();
+    return ai.readReceipt({ jpeg: jpeg(req), items: st.bring.filter(b => isBuy(b) && !b.done) });
+  }));
 
   // personal packing ticks (groups are the admin's job)
   app.post('/api/packed', wrap(req => {

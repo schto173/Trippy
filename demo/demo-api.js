@@ -57,6 +57,7 @@
     bring('Sledges', '2', 'gear', 3, 0, null, a); bring('Waterproof gloves', 'everyone', 'gear', null, 0, null, a); bring('Thermos with tea', null, 'gear', null, 0, null, a);
     bring('Dog leashes & poop bags', null, 'dogs', 2, 1, null, b); bring('Snacks for the walk', null, 'food', null, 0, null, b);
     bring('Snowshoes (or rent there)', '4 pairs', 'gear', null, 0, null, g); bring('Gaiters', null, 'gear', null, 0, null, g); bring('Board games', null, 'gear', 4, 1);
+    st.expenses = [{ id: 9001, kind: 'cost', title: 'Supermarket', amount: 8640, paid_by: 1, shares: st.members.map(m => m.id), date: day(0), photo: 0 }, { id: 9002, kind: 'cost', title: 'Bakery', amount: 1280, paid_by: 3, shares: st.members.map(m => m.id), date: day(0), photo: 0 }];
     bring('Dog food (5 days)', null, 'dogs', 2); bring('Dog towels', '4', 'dogs', 2, 1);
     bring('Wine', '6 bottles', 'food', null); bring('Snow chains', null, 'gear', 3); bring('Coffee & tea', null, 'food', null); bring('Bluetooth speaker', null, 'gear', 1, 1);
     ensureTransit(st);
@@ -85,6 +86,7 @@
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
   const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
   const find = (arr, id) => arr.find(x => x.id === id) || (() => { throw err('not found', 404); })();
+  const photos = {};
   const clean = o => { const r = {}; for (const [k, v] of Object.entries(o || {})) r[k] = v === '' ? null : v; return r; };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const geo = q => { const k = Object.keys(P).find(n => String(q || '').toLowerCase().includes(n)); return k ? { lat: P[k][0], lng: P[k][1] } : null; };
@@ -102,7 +104,7 @@
     }).sort((a, b) => a.archived - b.archived || b.score - a.score || b.id - a.id);
     return {
       trip_name: st.trip_name, trip: { name: st.trip_name, ...st.trip }, stays: [...st.stays].sort((a, b) => String(a.start_date).localeCompare(String(b.start_date))),
-      members: st.members, packed: st.packed || [], ideas, schedule: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id),
+      members: st.members, packed: st.packed || [], expenses: st.expenses || [], ideas, schedule: [...st.schedule].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id),
       bring: [...st.bring].sort((a, b) => a.done - b.done || a.category.localeCompare(b.category) || a.id - b.id),
       me: 1, ai: true, weather: fakeWeather(), ai_tips: [],
     };
@@ -379,8 +381,15 @@
     ['POST', /^\/api\/bring\/(\d+)\/claim$/, (b, id) => {
       const x = find(st.bring, id);
       if (x.assignee_id != null && x.assignee_id !== 1) throw err(`${find(st.members, x.assignee_id).name} already brings ${x.item}`, 409);
-      x.assignee_id = 1;
+      x.assignee_id = 1; x.buy = 0;
     }],
+    ['POST', /^\/api\/bring\/(\d+)\/have$/, (b, id) => { const x = find(st.bring, id); x.done = b.on === false ? 0 : 1; x.done_by = x.done ? 1 : null; if (x.done && x.category !== 'food' && x.assignee_id == null) x.assignee_id = 1; }],
+    ['POST', /^\/api\/expenses$/, (b) => { const id = ++st.seq; (st.expenses ||= []).unshift({ id, ...clean(b) }); return { id }; }],
+    ['PATCH', /^\/api\/expenses\/(\d+)$/, (b, id) => { Object.assign(find(st.expenses, id), clean(b)); }],
+    ['DELETE', /^\/api\/expenses\/(\d+)$/, (b, id) => { st.expenses = st.expenses.filter(x => x.id !== id); }],
+    ['PUT', /^\/api\/expenses\/(\d+)\/photo$/, async (b, id) => { photos[id] = URL.createObjectURL(b); find(st.expenses, id).photo = 1; }],
+    ['GET', /^\/api\/expenses\/(\d+)\/photo$/, (b, id) => { if (!photos[id]) throw err('The preview keeps photos only until you reload', 404); return { url: photos[id] }; }],
+    ['POST', /^\/api\/ai\/receipt$/, async () => { await wait(1500); return { shop: 'Supermarket', total: 4320, date: null, bought: st.bring.filter(x => x.category === 'food' && !x.done).slice(0, 2).map(x => x.id) }; }],
     ['POST', /^\/api\/ai\/needs\/(\d+)$/, async (b, id) => {
       await wait(800);
       const i = find(st.ideas, id);
