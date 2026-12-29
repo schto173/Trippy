@@ -833,6 +833,7 @@ function showDay() {
 // ---------- hold an entry to move it ----------
 let dragging = null;
 const HOLD = 380; // ms; a tap opens, a swipe scrolls, holding picks up
+const OPEN_DAY = 800; // ms resting on a day until it opens (the same in style.css)
 const slotItems = (date, slot) => inOrder(S.schedule.filter(x => x.date === date && x.slot === slot));
 
 /** Saves a new position and offers Undo. order: ids of that part of the day, from top to bottom. */
@@ -867,14 +868,15 @@ function startDrag(el, p, { x = null, idea = null }) {
   if (idea) { spot = document.createElement('div'); spot.className = 'item'; spot.innerHTML = `<div class="t">${icon((KIND[idea.kind] || KIND.activity).icon)}<span class="grow">${esc(idea.title)}</span></div>`; }
   spot.classList.add('lifted');
   // show where it makes sense
-  const card_ = idea || S.ideas.find(i => i.id === x.idea_id), good = card_ && slotsOf(card_);
-  if (good) card.querySelectorAll('.slot').forEach(sl => sl.classList.add(good.includes(sl.dataset.slot) ? 'fit' : 'nofit'));
+  const about = idea || S.ideas.find(i => i.id === x.idea_id), good = about && slotsOf(about);
+  const mark = () => good && card.querySelectorAll('.slot').forEach(sl => sl.classList.add(good.includes(sl.dataset.slot) ? 'fit' : 'nofit'));
+  mark();
   document.body.classList.add('moving');
   navigator.vibrate?.(25);
   // the tab bar becomes the bin; check-in and check-out always stay
   const bin = x && !x.auto ? document.createElement('div') : null;
   if (bin) { bin.className = 'bin'; bin.innerHTML = `${icon('trash')} Drop here to remove`; document.body.append(bin); }
-  dragging = { x, idea, bin, el: spot, ghost, card, dx: p.clientX - r.left, dy: p.clientY - r.top, px: p.clientX, py: p.clientY, y0: p.clientY, day: null };
+  dragging = { x, idea, bin, el: spot, ghost, card, dx: p.clientX - r.left, dy: p.clientY - r.top, px: p.clientX, py: p.clientY, y0: p.clientY, day: null, mark, from: ui.day };
   const loop = () => {
     if (!dragging) return;
     const v = dragging.py < 130 ? -(130 - dragging.py) / 8 : dragging.py > innerHeight - 140 && !(idea && !dragging.away) ? (dragging.py - innerHeight + 140) / 8 : 0;
@@ -883,13 +885,33 @@ function startDrag(el, p, { x = null, idea = null }) {
   };
   requestAnimationFrame(loop);
 }
-/** Puts it where the finger is; over a day at the top it goes to that day. */
+/** Resting on a day opens it in the middle of the drag. Only the contents change: what the finger holds must stay on the page, or the touch ends. */
+function openDay(date) {
+  const d = dragging;
+  if (!d) return;
+  ui.day = date; d.day = null;
+  $('.daynav').outerHTML = dayNav(date); showDay();
+  d.card.innerHTML = daySlots(date); d.card.className = `card ${wx(date) ? `sky-${wx(date)}` : ''}`;
+  if (d.x) {
+    const own = $(`.item[data-open-item="${d.x.id}"]`, d.card), box = $(`.slot[data-slot="${d.x.slot}"] .slotbox`, d.card);
+    if (own) own.replaceWith(d.el); else box.insertBefore(d.el, [...box.children].find(c => !c.classList.contains('item')) || null);
+  }
+  d.mark();
+  navigator.vibrate?.(15);
+  placeDrag();
+}
+/** Puts it where the finger is; over a day at the top it goes to that day, and a moment later that day opens. */
 function placeDrag() {
   const d = dragging, y = d.py;
   d.ghost.style.left = `${d.px - d.dx}px`; d.ghost.style.top = `${y - d.dy}px`;
-  d.day?.classList.remove('drop');
-  d.day = d.x?.auto ? null : [...document.querySelectorAll('.strip button')].find(b => { const r = b.getBoundingClientRect(); return d.px >= r.left && d.px <= r.right && y >= r.top && y <= r.bottom && b.dataset.day !== d.x?.date; }) || null;
-  d.day?.classList.add('drop');
+  const was = d.day;
+  d.day = d.x?.auto ? null : [...document.querySelectorAll('.strip button')].find(b => { const r = b.getBoundingClientRect(); return d.px >= r.left && d.px <= r.right && y >= r.top && y <= r.bottom && (b.dataset.day !== d.x?.date || b.dataset.day !== ui.day); }) || null;
+  if (d.day !== was) {
+    was?.classList.remove('drop'); d.day?.classList.add('drop');
+    clearTimeout(d.timer);
+    const date = d.day?.dataset.day;
+    if (date && date !== ui.day) d.timer = setTimeout(openDay, OPEN_DAY, date);
+  }
   if (d.idea) {
     // an idea only lands once it left the tray, and not on the header or the tabs
     if (d.y0 - y > 50) d.away = true;
@@ -905,7 +927,9 @@ function placeDrag() {
   if (before ? d.el.nextElementSibling !== before || d.el.parentNode !== box : box.lastElementChild !== d.el) box.insertBefore(d.el, before || null);
 }
 function endDrag(ok) {
-  const { x, idea, el, ghost, day, bin, trash } = dragging;
+  const { x, idea, el, ghost, day, bin, trash, from } = dragging;
+  clearTimeout(dragging.timer);
+  if (!ok) ui.day = from;
   const slot = el.closest('.slot')?.dataset.slot, order = slot ? [...el.parentNode.querySelectorAll('.item')].map(i => Number(i.dataset.openItem) || null) : [];
   ghost.remove(); bin?.remove(); day?.classList.remove('drop'); document.body.classList.remove('moving');
   dragging = null;
@@ -920,10 +944,10 @@ function endDrag(ok) {
   }
   ls.set('dragged', '1');
   if (ok && trash) return takeOff(x);
-  const same = !day && slot === x.slot && order.join() === slotItems(x.date, x.slot).map(y => y.id).join();
+  const same = day ? day.dataset.day === x.date : ui.day === x.date && slot === x.slot && order.join() === slotItems(x.date, x.slot).map(y => y.id).join();
   if (!ok || same) return render();
   if (day) return moveItem(x, { date: day.dataset.day, slot: x.slot, order: [...slotItems(day.dataset.day, x.slot).map(y => y.id), x.id] });
-  moveItem(x, { slot, order });
+  moveItem(x, { date: ui.day, slot, order });
 }
 /** Holding picks up (el, point). up: pulling upwards does too, for the tray, which itself only scrolls sideways. */
 function holdToDrag(root, selector, begin, { up = false } = {}) {
@@ -1016,6 +1040,7 @@ function tray(d) {
 function swipeDays(el) {
   let x0 = null, y0 = null;
   el.addEventListener('touchstart', e => { x0 = e.target.closest('.strip, .chips') ? null : e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchmove', () => { if (dragging) x0 = null; }, { passive: true }); // a drag is no swipe
   el.addEventListener('touchend', e => {
     if (x0 == null || dragging) return;
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
@@ -1027,26 +1052,15 @@ function swipeDays(el) {
 }
 
 // ----- Plan tab -----
-function renderPlan(view) {
-  const days = tripDays();
-  if (!days.length) {
-    view.innerHTML = `<div class="empty">${icon('plan')}<p>Add your Airbnbs with check-in and check-out dates first.</p>
-      <button class="btn" data-act="settings">${icon('settings')} Set up stays</button></div>`;
-    return;
-  }
-  const d = ui.day;
-  const items = S.schedule.filter(s => s.date === d);
-  const free = SLOTS.filter(sl => !items.some(x => x.slot === sl.id));
-  const putting = ui.placing && S.ideas.find(i => i.id === ui.placing);
-  if (!putting) ui.placing = null;
+/** All parts of one day with what is planned. */
+function daySlots(d) {
+  const items = S.schedule.filter(s => s.date === d), putting = ui.placing && S.ideas.find(i => i.id === ui.placing);
   const good = putting && slotsOf(putting);
   const addButton = (sl, its) => (putting
     ? `<button class="free here ${good.includes(sl.id) ? '' : 'off'}" data-here="${sl.id}" aria-label="Put it here: ${sl.label}">${icon('add')} ${good.includes(sl.id) ? 'Put it here' : 'Here'}</button>`
     : its.length ? (sl.meal ? '' : `<button class="add-slot" data-fill="${sl.id}">${icon('add')} Add more</button>`)
       : `<button class="free" data-fill="${sl.id}" aria-label="${sl.label} is empty, add something">${icon('add')} Add</button>`);
-  view.innerHTML = `
-    ${dayNav(d)}
-    <div class="card ${wx(d) ? `sky-${wx(d)}` : ''}" id="daycard">
+  return `
       ${SLOTS.map(sl => {
         const its = inOrder(items.filter(x => x.slot === sl.id));
         return `<div class="slot ${sl.meal ? 'meal-slot' : ''}" data-slot="${sl.id}">
@@ -1057,8 +1071,23 @@ function renderPlan(view) {
           </div>
         </div>`;
       }).join('')}
-    </div>
-    ${items.length > 1 && !ls.get('dragged') ? `<p class="muted" style="text-align:center;margin:0 0 0.6rem">Hold an entry to move it, or drop it on the bin</p>` : ''}
+`;
+}
+function renderPlan(view) {
+  const days = tripDays();
+  if (!days.length) {
+    view.innerHTML = `<div class="empty">${icon('plan')}<p>Add your Airbnbs with check-in and check-out dates first.</p>
+      <button class="btn" data-act="settings">${icon('settings')} Set up stays</button></div>`;
+    return;
+  }
+  const d = ui.day;
+  const items = S.schedule.filter(s => s.date === d);
+  const free = SLOTS.filter(sl => !items.some(x => x.slot === sl.id));
+  if (!S.ideas.some(i => i.id === ui.placing)) ui.placing = null;
+  view.innerHTML = `
+    ${dayNav(d)}
+    <div class="card ${wx(d) ? `sky-${wx(d)}` : ''}" id="daycard">${daySlots(d)}</div>
+    ${items.length > 1 && !ls.get('dragged') ? `<p class="muted" style="text-align:center;margin:0 0 0.6rem">Hold an entry to move it. Rest on a day to open it</p>` : ''}
     ${tipCard()}
     <div class="row">
       ${S.ai && free.length ? `<button class="btn light grow" data-act="suggest-day">${icon('sparkle')} Fill ${free.length === SLOTS.length ? 'the whole day' : `${free.length} empty slot${free.length > 1 ? 's' : ''}`}</button>` : ''}

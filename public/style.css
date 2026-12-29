@@ -529,6 +529,10 @@ body.moving { -webkit-user-select: none; user-select: none; }
 body.moving .slot:has(.lifted) { background: var(--accent-soft); border-radius: 0.8rem; }
 body.moving .strip button { outline: 2px dashed var(--line); outline-offset: -2px; }
 body.moving .strip button.drop { outline: 3px solid var(--brand); transform: scale(1.12); }
+/* fills up while you rest on a day, then the day opens */
+body.moving .strip button.drop:not(.on) { position: relative; overflow: hidden; }
+body.moving .strip button.drop:not(.on)::after { content: ""; position: absolute; inset: 0; background: var(--brand); opacity: .35; transform-origin: bottom; animation: fillday .8s linear both; }
+@keyframes fillday { from { transform: scaleY(0); } }
 
 /* Ask: talk, check, accept */
 .askv { display: flex; flex-direction: column; align-items: center; gap: 0.6rem; padding: 0.4rem 0 0.6rem; }
