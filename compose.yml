@@ -9,6 +9,7 @@ services:
     environment:
       TRIP_CODE: ${TRIP_CODE:?set TRIP_CODE in .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
       GLM_API_KEY: ${GLM_API_KEY:-}
       GLM_BASE_URL: ${GLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}
       GLM_MODEL: ${GLM_MODEL:-glm-5.3}

@@ -37,12 +37,19 @@ const wxBadge = (k, withLabel = true) => k ? `<span class="wx wx-${k}" title="${
 const CATS = { food: 'Food', gear: 'Gear', dogs: 'Dogs', other: 'Other' };
 const EMOJIS = ['🦊', '🐻', '🦉', '🐺', '🦌', '🐿️', '🐧', '🦔', '🐸', '🐙', '🌲', '⛄'];
 
+// Every trip has its own address and its own memory on the phone. The first one also lives at /.
+const TRIP = /^\/trip\/(\w+)/.exec(location.pathname)?.[1] || '1';
+const BASE = location.pathname.startsWith('/trip/') ? `/trip/${TRIP}` : '';
+const SHARED = new Set(['easy', 'voice', 'install-asked']); // the same in all trips and the family app
+const mine = k => (TRIP === '1' || SHARED.has(k) ? k : `${TRIP}:${k}`);
 const ls = {
-  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
-  del: k => { try { localStorage.removeItem(k); } catch {} },
+  get: k => { try { return localStorage.getItem(mine(k)); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(mine(k), v); } catch {} },
+  del: k => { try { localStorage.removeItem(mine(k)); } catch {} },
 };
 const DEMO = typeof window.DEMO_API === 'function';
+/** The family app, if this phone uses it. */
+const homeUrl = () => { try { return DEMO ? window.DEMO_HOME : localStorage.getItem('home-key') && '/home'; } catch { return null; } };
 const store = {
   get token() { return ls.get('token'); },
   set token(v) { v ? ls.set('token', v) : ls.del('token'); },
@@ -86,7 +93,7 @@ function followDate() {
 setupSpeech({
   can: () => S?.voice || {},
   post: async (path, body, type) => {
-    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': type, 'x-token': store.token || '' }, body, signal: AbortSignal.timeout(20000) });
+    const res = await fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': type, 'x-token': store.token || '' }, body, signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(`Error ${res.status}`);
     return res;
   },
@@ -121,7 +128,7 @@ function dictate(textarea, btn) {
 async function api(method, path, body) {
   if (DEMO) return window.DEMO_API(method, path, body instanceof Blob ? body : body && JSON.parse(JSON.stringify(body)));
   const photo = body instanceof Blob;
-  const res = await fetch(path, {
+  const res = await fetch(BASE + path, {
     method,
     headers: { 'Content-Type': photo ? body.type : 'application/json', 'x-token': store.token || '' },
     body: photo ? body : body ? JSON.stringify(body) : undefined,
@@ -195,7 +202,7 @@ function connectLive() {
   if (DEMO) { window.DEMO_CHANGED = () => refresh(); window.DEMO_NOTICE = msg => toast(msg); return; }
   live?.close(); // one connection, also after opening another link
   if (!('EventSource' in window) || !store.token) return;
-  const es = live = new EventSource(`/api/events?token=${encodeURIComponent(store.token)}`);
+  const es = live = new EventSource(`${BASE}/api/events?token=${encodeURIComponent(store.token)}`);
   let t = null;
   es.onmessage = () => { clearTimeout(t); t = setTimeout(() => refresh(), 150); };
   es.onopen = () => refresh();
@@ -313,6 +320,7 @@ function render() {
   app.innerHTML = `
     <header class="top">
      <div class="toprow">
+      ${homeUrl() ? `<a class="icon-btn" href="${homeUrl()}" aria-label="Back to the family app">${icon('home')}</a>` : ''}
       <h1>${esc(S.trip_name)}<span class="sub">${sub} · ${S.members.map(x => x.emoji).join(' ')}</span></h1>
       <button class="icon-btn" data-act="settings" aria-label="Trip settings">${icon('settings')}</button>
      </div>
@@ -377,9 +385,10 @@ function renderPickAnimal(app) {
 // ----- onboarding: tell the app about the trip, it sets itself up -----
 function renderSetup(app, draft = null) {
   if (draft) return renderSetupReview(app, draft);
-  const easy = isEasy();
+  const easy = isEasy(), given = /(\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d)/.exec(S.trip?.notes || ''); // the dates from the family app
   app.innerHTML = `
     <div class="setup">
+      ${homeUrl() ? `<a class="btn small ghost" href="${homeUrl()}">${icon('home')} Family app</a>` : ''}
       <div class="hero">${icon('hike')}</div>
       <h1>Let's set up your trip</h1>
       <p>Tell me everything you know, in any order: who's coming, where you stay and when, dogs, kids, diets, what you like.
@@ -387,7 +396,7 @@ function renderSetup(app, draft = null) {
       <div class="card compose">
         ${easy ? `<button class="btn block mic-wide" id="s-mic">${icon('mic')} Tap and talk</button>` : ''}
         <label for="s-text" class="sr">About the trip</label>
-        <textarea id="s-text" rows="8" style="${easy ? 'margin-top:0.6rem' : ''}" placeholder="e.g. We're 4 friends with 2 dogs. First 3 nights from 28 Dec in an Airbnb in Hinterzarten, then until 4 Jan in Gérardmer. We love hiking, one of us is vegetarian.">${esc(ls.get('setup-text') || '')}</textarea>
+        <textarea id="s-text" rows="8" style="${easy ? 'margin-top:0.6rem' : ''}" placeholder="e.g. We're 4 friends with 2 dogs. First 3 nights from 28 Dec in an Airbnb in Hinterzarten, then until 4 Jan in Gérardmer. We love hiking, one of us is vegetarian.">${esc(ls.get('setup-text') ?? S.trip?.notes)}</textarea>
         <div class="row" style="margin-top:0.6rem">
           ${easy ? '' : `<button class="mic" id="s-mic" aria-label="Start talking">${icon('mic')}</button>`}
           <button class="btn ember grow" id="s-go" ${S.ai ? '' : 'disabled'}>${icon('sparkle')} Set it up</button>
@@ -399,7 +408,7 @@ function renderSetup(app, draft = null) {
   const ta = $('#s-text');
   ta.oninput = () => ls.set('setup-text', ta.value);
   $('#s-mic').onclick = e => dictate(ta, e.currentTarget);
-  $('#s-manual').onclick = () => renderSetupReview(app, { trip_name: S.trip_name, group_size: S.members.length || null, dogs: '', notes: '', stays: [], people: [], missing: [] });
+  $('#s-manual').onclick = () => renderSetupReview(app, { trip_name: S.trip_name, group_size: S.members.length || null, dogs: '', notes: '', stays: given ? [{ start_date: given[1], end_date: given[2] }] : [], people: [], missing: [] });
   $('#s-go').onclick = e => {
     if (rec) rec.stop();
     if (!ta.value.trim()) return toast('Tell me a bit about the trip first', true);
@@ -433,7 +442,7 @@ function renderSetupReview(app, d) {
           <div><label for="r-size">People</label><input id="r-size" type="number" min="1" max="50" value="${esc(d.group_size)}"></div>
           <div><label for="r-dogs">Dogs</label><input id="r-dogs" value="${esc(d.dogs)}" placeholder="none"></div>
         </div>
-        ${d.people?.length ? `<p class="muted">Mentioned: ${d.people.map(esc).join(', ')}. Everyone joins with the trip code and picks their own name.</p>` : ''}
+        ${d.people?.length ? `<p class="muted">Mentioned: ${d.people.map(esc).join(', ')}. ${TRIP === '1' ? 'Everyone joins with the trip code and picks their own name.' : 'They join with the link their family got.'}</p>` : ''}
         <label for="r-notes">Notes for planning</label><textarea id="r-notes" rows="3" placeholder="diet, interests, kids, car…">${esc(d.notes)}</textarea>
       </div>
       <div class="section-title">${icon('home')} Where you stay</div>
@@ -1399,7 +1408,7 @@ function costForm(e = {}, photo = null) {
     $('#c-other', el)?.addEventListener('click', () => receipt());
     $('#c-gallery', el)?.addEventListener('click', () => receipt(false));
     $('#c-show', el)?.addEventListener('click', ev => busy(ev.currentTarget, 'Loading…', async () => {
-      const r = DEMO ? { url: (await api('GET', `/api/expenses/${e.id}/photo`)).url } : await fetch(`/api/expenses/${e.id}/photo`, { headers: { 'x-token': store.token } }).then(async x => { if (!x.ok) throw new Error('The photo could not be loaded'); return { url: URL.createObjectURL(await x.blob()) }; });
+      const r = DEMO ? { url: (await api('GET', `/api/expenses/${e.id}/photo`)).url } : await fetch(`${BASE}/api/expenses/${e.id}/photo`, { headers: { 'x-token': store.token } }).then(async x => { if (!x.ok) throw new Error('The photo could not be loaded'); return { url: URL.createObjectURL(await x.blob()) }; });
       setTimeout(() => { $('#c-pic', el).innerHTML = `<img class="receipt big" src="${r.url}" alt="Photo of the receipt">`; });
     }));
     $('#c-save', el).onclick = ev => {
@@ -2287,7 +2296,7 @@ async function installApp() {
 async function aiSheet() {
   let path;
   try { path = (await api('GET', '/api/ai-link')).path; } catch (e) { return toast(e.message, true); }
-  const url = location.origin + path;
+  const url = location.origin + BASE + path;
   const copy = async (text, done, box) => {
     try { await navigator.clipboard.writeText(text); toast(done); }
     catch { box.innerHTML = `<textarea readonly rows="4" style="margin-top:0.6rem" aria-label="Copy this">${esc(text)}</textarea>`; $('textarea', box).select(); }
@@ -2325,7 +2334,7 @@ async function showLinks(box) {
   </div>`).join('');
   box.querySelectorAll('[data-send]').forEach(b => b.onclick = async () => {
     const m = links.find(x => x.id === Number(b.dataset.send));
-    const url = rejoinLink(location.origin, m.token);
+    const url = rejoinLink(location.origin + BASE, m.token);
     try {
       if (navigator.share) await navigator.share({ title: S.trip_name, text: `${m.name}, your link to ${S.trip_name}:`, url });
       else { await navigator.clipboard.writeText(url); toast('Link copied'); }
@@ -2341,9 +2350,9 @@ async function useRejoinLink() {
   const token = rejoinToken(location.hash);
   if (!token || DEMO) return;
   const inChatApp = /; wv\)|FBAN|FBAV|Instagram|Line\//.test(navigator.userAgent);
-  if (!inChatApp) history.replaceState(null, '', '/');
+  if (!inChatApp) history.replaceState(null, '', `${BASE}/`);
   else toast('To install the app: menu ⋮ → “Open in Chrome”');
-  const res = await fetch('/api/state', { headers: { 'x-token': token } }).catch(() => null);
+  const res = await fetch(`${BASE}/api/state`, { headers: { 'x-token': token } }).catch(() => null);
   if (!res?.ok) return toast(res ? 'That link no longer works' : 'No connection, open the link again later', true);
   store.token = token;
   S = null; ls.del('state');
@@ -2880,7 +2889,7 @@ const shared = new URLSearchParams(location.search);
 if (shared.has('text') || shared.has('url') || shared.has('title')) {
   ls.set('draft', [shared.get('title'), shared.get('text'), shared.get('url')].filter(Boolean).join(' '));
   ui.tab = 'ideas'; ui.keepTab = true;
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', `${BASE}/`);
 }
 
 render();

@@ -4,6 +4,16 @@ A small self-hosted web app (installable PWA) for planning a group trip together
 a day plan, who brings what, weather, and a calm "on the trip" view with one-tap navigation.
 With an easy view for low vision and a voice assistant. AI by GLM (Z.ai), optional.
 
+## Family app
+
+`/home` is the everyday part: a shared **calendar**, **meals** whose ingredients land on the groceries, **lists** (IKEA, DM, camper, renovation…) and all your **trips**. Each trip opens the trip planner described below, with its own data.
+
+- **Sign up**: name and family name, no password. Others join by invitation link. "Use the app on another device" gives your own link; a family admin can renew it for a lost phone.
+- **Rights**: lists and entries belong to the family or only to you. A list can be shared with one person or, by link, with people of other families: to change or only to look. Admins invite, remove and rename, but never see private things.
+- **Calendars**: Outlook / Microsoft 365, Google and iCloud by their ICS link, checked every 15 minutes; each person decides whether the family sees everything, only "Busy" or nothing. The other way round, everyone has a link to subscribe to the family calendar.
+- **Ask**: understands calendar, meals, lists and trips, nothing else. The AI can only pick from fixed actions, its own words are never shown, and there is a limit per person.
+- `SIGNUP_CODE` limits who can start a new family. Data: `data/home.db` and one file per trip in `data/trips/`.
+
 ## Getting started in the app
 
 The first person to open a fresh install gets the **trip setup**. Paste or dictate everything you know:

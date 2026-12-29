@@ -1,0 +1,78 @@
+/* Family app: only what the trip planner's style.css does not have yet */
+:root { --p0: #2a52c6; --p1: #b3315f; --p2: #0b7a6f; --p3: #8a4bc4; --p4: #a85a00; --p5: #3d7a1f; --p6: #5b6577; --p7: #b5412a; }
+.top h1 .famname { display: block; }
+.ask-box { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.9rem; }
+.ask-box input { flex: 1; border-radius: 999px; padding-left: 1.1rem; }
+.ask-box .mic { background: var(--brand); color: #fff; }
+.agenda { padding: 0.25rem 0.9rem; }
+.ev { display: flex; align-items: center; gap: 0.7rem; min-height: 3.25rem; padding: 0.45rem 0; border-top: 1px solid var(--line); cursor: pointer; width: 100%; text-align: left; }
+.ev:first-child { border-top: 0; }
+.ev .when { width: 3.4rem; flex: none; font-weight: 750; font-size: 0.92rem; line-height: 1.2; }
+.ev .when small { display: block; font-weight: 500; color: var(--muted); font-size: 0.8rem; }
+.ev .bar { width: 0.3rem; align-self: stretch; border-radius: 9px; background: var(--c, var(--brand)); flex: none; }
+.ev .t { font-weight: 650; overflow-wrap: anywhere; }
+.ev .faces { letter-spacing: 1px; flex: none; }
+.ev .ic { flex: none; color: var(--muted); width: 1.1rem; height: 1.1rem; }
+.quiet { color: var(--muted); padding: 0.75rem 0; margin: 0; }
+/* month */
+.month { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.6rem; margin-bottom: 0.75rem; touch-action: pan-y; }
+.month .head { display: grid; grid-template-columns: var(--tap) 1fr var(--tap); align-items: center; margin-bottom: 0.3rem; }
+.month .head b { text-align: center; font-size: 1.15rem; }
+.month .arrow, .weeknav .arrow { width: var(--tap); height: var(--tap); border-radius: 50%; background: var(--tint); color: var(--brand); display: grid; place-items: center; }
+.month .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.month .wd { text-align: center; font-size: 0.72rem; font-weight: 700; color: var(--muted); padding: 0.25rem 0; }
+.month .day { position: relative; min-height: 2.9rem; border-radius: 0.65rem; display: flex; flex-direction: column; align-items: center; padding-top: 0.2rem; font-weight: 650; }
+.month .day.out { color: #7a8396; font-weight: 500; }
+.month .day.trip { background: var(--t-activity-bg); border-radius: 0; }
+.month .day.trip.first { border-radius: 0.65rem 0 0 0.65rem; } .month .day.trip.last { border-radius: 0 0.65rem 0.65rem 0; } .month .day.trip.first.last { border-radius: 0.65rem; }
+.month .day .n { width: 1.85rem; height: 1.85rem; display: grid; place-items: center; border-radius: 50%; }
+.month .day.today .n { border: 2px solid var(--brand); color: var(--brand); font-weight: 800; }
+.month .day.on .n { background: var(--brand); color: #fff; }
+.month .dots { display: flex; gap: 3px; height: 0.4rem; margin-top: 0.15rem; }
+.month .dots i { width: 0.36rem; height: 0.36rem; border-radius: 50%; background: var(--c); }
+/* week */
+.weeknav { display: grid; grid-template-columns: var(--tap) 1fr var(--tap); align-items: center; margin-bottom: 0.75rem; text-align: center; }
+.weeknav b { font-size: 1.15rem; } .weeknav small { display: block; color: var(--muted); font-weight: 600; }
+.mealday { display: grid; grid-template-columns: 3.2rem 1fr; gap: 0.7rem; padding: 0.45rem 0; border-top: 1px solid var(--line); align-items: start; }
+.mealday:first-child { border-top: 0; }
+.mealday .d { text-align: center; padding-top: 0.35rem; font-weight: 700; font-size: 0.8rem; color: var(--muted); line-height: 1.25; }
+.mealday .d b { display: block; font-size: 1.15rem; color: var(--ink); }
+.mealday.today .d, .mealday.today .d b { color: var(--brand); }
+.mealcard { display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: 2.9rem; text-align: left; border-radius: 0.75rem; padding: 0.45rem 0.75rem; background: var(--t-food-bg); border-left: 4px solid var(--t-food); margin-bottom: 0.3rem; }
+.mealcard b { display: block; line-height: 1.25; overflow-wrap: anywhere; } .mealcard small { color: #5c4526; font-weight: 600; }
+.mealday .free { width: 100%; }
+/* lists */
+.lcard { display: flex; align-items: center; gap: 0.8rem; width: 100%; text-align: left; min-height: 3.9rem; padding: 0.55rem 0; border-top: 1px solid var(--line); }
+.lcard:first-child { border-top: 0; }
+.lcard b { display: block; font-size: 1.05rem; } .lcard .muted { display: flex; gap: 0.3rem; align-items: center; } .lcard .muted .ic { width: 0.95rem; height: 0.95rem; }
+.lcard .open { font-weight: 800; min-width: 2rem; height: 2rem; border-radius: 99px; background: var(--tint); color: var(--brand); display: grid; place-items: center; padding: 0 0.5rem; }
+.kind-badge.todo { background: var(--t-culture-bg); color: var(--t-culture); } .kind-badge.shop { background: var(--accent-soft); color: var(--brand); }
+.listhead { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.7rem; }
+.listhead h2 { flex: 1; margin: 0; font-size: 1.3rem; line-height: 1.2; overflow-wrap: anywhere; } .listhead h2 small { display: block; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+.icon-btn2 { width: var(--tap); height: var(--tap); border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--brand); flex: none; }
+.bring-row [data-item] { align-self: stretch; display: flex; flex-direction: column; justify-content: center; cursor: pointer; text-align: left; }
+.late { color: var(--red); font-weight: 700; }
+.addrow { display: flex; gap: 0.5rem; margin-bottom: 0.4rem; }
+.addrow input { flex: 1; }
+/* people */
+.prow { display: flex; align-items: center; gap: 0.7rem; min-height: 3.25rem; padding: 0.35rem 0; border-top: 1px solid var(--line); width: 100%; text-align: left; }
+.prow:first-child { border-top: 0; }
+.pface { width: 2.4rem; height: 2.4rem; border-radius: 50%; display: grid; place-items: center; font-size: 1.25rem; background: #fff; border: 3px solid var(--c); flex: none; }
+.seg.wide button { flex: 1 1 auto; }
+.hintbox { background: var(--accent-soft); border-radius: 0.8rem; padding: 0.7rem 0.9rem; margin: 0.6rem 0; }
+.hintbox ol { margin: 0.3rem 0 0; padding-left: 1.2rem; } .hintbox li { margin: 0.25rem 0; }
+.copybox { display: flex; gap: 0.4rem; } .copybox input { font-size: 0.85rem; color: var(--muted); }
+.tripcard { display: flex; gap: 0.8rem; align-items: center; width: 100%; text-align: left; }
+.tripcard b { display: block; font-size: 1.1rem; line-height: 1.25; }
+.need-row.off input { text-decoration: line-through; color: var(--muted); }
+.switch + .switch { margin-top: 0.4rem; }
+#view > .btn.block { margin-top: 0.6rem; }
+html.easy .ev .when { width: 100%; font-size: 1.05rem; } html.easy .ev { flex-wrap: wrap; border-top-width: 2px; } html.easy .ev .grow { flex: 1 1 60%; } html.easy .ev .t { font-size: 1.15rem; } html.easy .ev .bar { width: 0.5rem; }
+html.easy .when small { display: inline; font-size: 1rem; margin-left: 0.4rem; }
+html.easy .month .arrow, html.easy .weeknav .arrow { width: 3.4rem; height: 3.4rem; background: var(--brand); color: #fff; } html.easy .weeknav { grid-template-columns: 3.4rem 1fr 3.4rem; }
+html.easy .mealday { grid-template-columns: 1fr; gap: 0.3rem; } html.easy .mealday .d { text-align: left; font-size: 1.05rem; color: #000; } html.easy .mealday .d b { display: inline; margin-left: 0.4rem; }
+html.easy .mealcard { border: 2px solid #000; border-left-width: 8px; } html.easy .mealcard small { color: #000; font-size: 0.95rem; }
+html.easy .icon-btn2, html.easy .lcard .open { border: 2px solid #000; } html.easy .lcard, html.easy .prow { border-top-width: 2px; } html.easy .hintbox { border: 2px solid #000; background: #fff; }
+html.easy .daylabel { font-size: 1.2rem; }
+html.easy .tabbar.with-ask { grid-template-columns: 1fr 1.3fr 1.35fr 1fr 0.9fr 0.95fr; }
+html.easy .tabbar.with-ask button:not(.ask) { font-size: 0.7rem; }

@@ -5,18 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#f3f5fa">
   <title>Trip Planner</title>
+  <script>
+    // "/" is the first trip. Phones that use the family app, and new visitors, start there instead.
+    try { if (location.pathname === '/' && !/^#join=/.test(location.hash) && (localStorage.getItem('home-key') || !localStorage.getItem('token')) && !window.DEMO_API) location.replace('/home' + location.hash); } catch (e) { /* no storage: stay */ }
+  </script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/sledge-192.png">
   <link rel="apple-touch-icon" href="/icons/sledge-touch-180.png">
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <!-- AI assistants: this page is for people. Ask the person for their AI link (in the app: Settings, Use your own AI). Opening that link explains everything. -->
   <div id="app"></div>
   <div id="sheet-root"></div>
   <div id="toast"></div>
-  <script src="vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="app.js"></script>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

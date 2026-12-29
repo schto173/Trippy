@@ -1,7 +1,7 @@
 // Keeps one complete version of the app on the phone; never caches /api.
 // The server fills in the version from the contents of the files, so every change is a new version by itself.
 const CACHE = 'trip-__VERSION__';
-const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/day.js', '/kinds.js', '/group.js', '/costs.js', '/rejoin.js', '/speech.js', '/mic-worklet.js', '/style.css', '/manifest.webmanifest', '/icons/sledge-192.png',
+const SHELL = ['/', '/app.js', '/icons.js', '/komoot.js', '/places.js', '/recipes.js', '/day.js', '/kinds.js', '/group.js', '/costs.js', '/rejoin.js', '/speech.js', '/mic-worklet.js', '/style.css', '/manifest.webmanifest', '/icons/sledge-192.png', '/home', '/home.js', '/home.css', '/cal.js', '/home.webmanifest',
   '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 
 self.addEventListener('install', e => {
@@ -20,8 +20,8 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
-  const key = e.request.mode === 'navigate' ? '/' : e.request;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || /^\/(trip\/\w+\/|home\/)?(api|ai|cal)\//.test(url.pathname)) return;
+  const key = e.request.mode === 'navigate' ? (/^\/home(\/|$)/.test(url.pathname) ? '/home' : '/') : e.request;
   e.respondWith(caches.open(CACHE).then(async cache => {
     // a stored file is never swapped on its own: old and new files must not mix. Updates come as a whole new version.
     const cached = await cache.match(key);

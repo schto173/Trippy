@@ -20,7 +20,7 @@ import { aiApi, keyOf } from './aiapi.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false, adminPassword = process.env.ADMIN_PASSWORD || '', voiceDir = null } = {}) {
+export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', photos = false, routes = false, adminPassword = process.env.ADMIN_PASSWORD || '', voiceDir = null, voice: shared = null } = {}) {
   const app = express();
   app.use(express.json({ limit: '200kb' }));
 
@@ -82,8 +82,9 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   const sortTimes = routes ? slotQueue(db, () => { ping(); }) : () => {};
   const background = () => { findStarts(); findPhotos(); fillCards(); sortTimes(); };
   background(); // whatever is still missing
-  const voice = voiceDir ? startVoice(voiceDir, { onReady: () => ping() }) : null;
-  app.locals.stopVoice = () => voice?.stop();
+  const voice = shared || (voiceDir ? startVoice(voiceDir, { onReady: () => ping() }) : null);
+  app.locals.stopVoice = () => { if (!shared) voice?.stop(); };
+  app.locals.ping = () => ping();
   const repair = () => repairPins(db).then(n => { if (n) { console.log(`map: corrected ${n} pins`); notify(); } })
     .catch(() => setTimeout(repair, 10 * 60_000).unref()); // search down: later, nothing is lost
   if (routes) repair();
@@ -342,10 +343,18 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   return app;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+/** Not awaited at the top: homeserver.js needs this file to be finished first. */
+async function start() {
   const dataDir = process.env.DATA_DIR || path.join(here, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
   const db = openDb(path.join(dataDir, 'trip.db'));
   const port = Number(process.env.PORT || 3000);
-  createApp(db, { photos: process.env.PHOTOS !== 'off', routes: true, voiceDir: process.env.VOICE === 'off' ? null : path.join(dataDir, 'voice') }).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
+  const { createHome, openStore } = await import('./homeserver.js');
+  const options = { photos: process.env.PHOTOS !== 'off', routes: true };
+  let first = null, home = null;
+  const voice = process.env.VOICE === 'off' ? null : startVoice(path.join(dataDir, 'voice'), { onReady: () => { first?.locals.ping(); } });
+  first = createApp(db, { ...options, voice }); // the first trip stays where it always was, at /
+  home = createHome(openStore(path.join(dataDir, 'home.db')), { tripDir: path.join(dataDir, 'trips'), firstTrip: { db, app: first }, tripOptions: options, voice });
+  express().use(home).use(first).listen(port, () => console.log(`Trip planner on :${port} (AI ${ai.aiEnabled() ? 'on' : 'off'})`));
 }
+if (process.argv[1] === fileURLToPath(import.meta.url)) start().catch(e => { console.error(e); process.exit(1); });

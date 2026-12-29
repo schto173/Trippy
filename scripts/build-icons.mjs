@@ -7,7 +7,7 @@ const names = {
   up: 'thumbs-up', down: 'thumbs-down', star: 'star', more: 'ellipsis', add: 'plus', check: 'check',
   pin: 'map-pin', nav: 'navigation', link: 'link', clock: 'clock', euro: 'euro', dog: 'dog', nodog: 'ban', home: 'house',
   left: 'chevron-left', right: 'chevron-right', mic: 'mic', speak: 'volume-2', sparkle: 'sparkles', edit: 'pencil',
-  users: 'users', hand: 'hand', cart: 'shopping-cart', camera: 'camera', receipt: 'receipt-euro', image: 'image', trash: 'trash-2', archive: 'archive', locate: 'locate-fixed',
+  users: 'users', hand: 'hand', cart: 'shopping-cart', camera: 'camera', care: 'spray-can', camper: 'caravan', hammer: 'hammer', gift: 'gift', school: 'graduation-cap', lock: 'lock', share: 'share-2', repeat: 'repeat', sync: 'calendar-sync', userplus: 'user-plus', refresh: 'refresh-cw', phone: 'smartphone', receipt: 'receipt-euro', image: 'image', trash: 'trash-2', archive: 'archive', locate: 'locate-fixed',
   eye: 'eye', 'down-small': 'chevron-down', 'up-small': 'chevron-up', install: 'smartphone', checkin: 'log-in', checkout: 'log-out', fit: 'maximize', x: 'x', list: 'list-checks', crown: 'crown',
 };
 const out = {};
