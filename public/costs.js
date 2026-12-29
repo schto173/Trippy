@@ -2,7 +2,7 @@
 import { splitGroups } from './group.js';
 
 const EQUIPMENT = /\b(machine|grill|maker|set|pan|pot|board|corkscrew|opener|candles?|lighter|thermos|flasks?|bowls?|glasses|mugs?)\b/i;
-const EDIBLE = /\b(water|snacks?|drinks?|wine|beers?|bread|milk|cheese|chocolate|fruit|coffee|tea|juice|food|treats)\b/i;
+const EDIBLE = /\b(water|snacks?|drinks?|wine|beers?|bread|milk|cheese|chocolate|fruit|coffee|tea|juice|food|treats|eggs?|pasta|spaghetti|noodles|rice|avocados?|(sweet)?corn|parmesan|butter|cream|yogh?urt|oil|sauce|salad|meat|ham|bacon|sausages?|chicken|beef|fish|salmon|potatoes|tomato(es)?|onions?|garlic|vegetables|veggies|lemons?|apples?|bananas?|oranges?|flour|sugar|salt|pepper|cereals?|muesli|jam|honey|pizza|baguettes?|croissants?|cake|cookies|biscuits|crisps|chips|nuts|soup|spices|prosecco|champagne|gin|rum|schnapps)\b/i;
 /** Things we buy together stand on one list for everybody; the rest somebody brings from home. buy: 1, 0 or empty = guess. */
 export const isBuy = b => !b.each && (b.buy == null ? !EQUIPMENT.test(b.item) && (b.category === 'food' || EDIBLE.test(b.item)) : !!b.buy);
 

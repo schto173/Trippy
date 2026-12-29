@@ -34,6 +34,10 @@ test('what we buy and what we bring', () => {
   assert.deepEqual([b('Raclette cheese', 'food'), b('Raclette machine', 'food'), b('Water and snacks', 'gear'), b('Sledges', 'gear'), b('Boots', 'food', { each: 1 }), b('Sledges', 'gear', { buy: 1 }), b('Wine', 'food', { buy: 0 })],
     [true, false, true, false, false, true, false]);
 });
+test('food without a category is still food', () => {
+  for (const item of ['Avocado', 'Corn', 'Pasta', 'Eggs for carbonara', 'Parmesan for carbonara', 'Eggs for breakfast']) assert.ok(isBuy({ item, category: 'other' }), item);
+  for (const item of ['Dog leads', 'Dog towels', 'Raclette Machine', 'Hiking Boots', 'cash/card pay for rental', 'Sledges', 'Cash', 'Board games', 'Torch', 'Snow chains']) assert.ok(!isBuy({ item, category: 'other' }), item);
+});
 test('api: anyone ticks shopping, costs with a photo, only for the group', async () => {
   const db = openDb(':memory:'), app = createApp(db, { tripCode: 'x' }), [t, a] = ['Tom', 'Ann'].map(n => db.join(n, '🦊'));
   const srv = app.listen(0); await new Promise(r => srv.once('listening', r));
