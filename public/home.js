@@ -175,7 +175,7 @@ function pageCalendar(view) {
     return;
   }
   if (ui.view === 'week') {
-    view.innerHTML = `${seg}<div id="week">${nav}<div class="card week">${days.map(d => { const ev = onDay(events, d), jobs = dueOn(d), ms = mealsOn(d); return `<div class="wday ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}"><button class="d" data-newev="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, add something">${fmt(d, { weekday: 'short' })}<b>${Number(d.slice(8))}</b></button>
+    view.innerHTML = `${seg}<div id="week">${nav}<div class="card week">${days.map(d => { const ev = onDay(events, d), jobs = dueOn(d), ms = mealsOn(d); return `<div class="wday ${d === today ? 'today' : ''} ${d === dayOpen() ? 'on' : ''} ${d < today ? 'past' : ''}"><button class="d" data-newev="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, add something">${fmt(d, { weekday: 'short' })}<b>${Number(d.slice(8))}</b></button>
       <div class="things">${ev.map(x => evRow(x, d)).join('')}${jobs.map(jobRow).join('')}${ms.map(m => `<button class="wmeal" data-meal="${m.id}">${icon('cook')} ${esc(m.title)}</button>`).join('')}${ev.length || jobs.length || ms.length ? '' : `<button class="wfree" data-newev="${d}" aria-hidden="true" tabindex="-1"></button>`}</div></div>`; }).join('')}</div></div>
       ${hint}`;
     swipe($('#week', view), k => { ui.day = addDays(ui.day, 7 * k); ui.month = monthStart(ui.day); render(); });
@@ -199,7 +199,7 @@ const toMonth = n => { ui.month = addMonths(ui.month, n); ui.day = ui.month === 
 function pageMeals(view) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(ui.week, i)), now = monday(todayIso()), n = daysBetween(now, ui.week) / 7, g = S.lists.find(l => l.main);
   view.innerHTML = `<div class="weeknav"><button class="arrow" data-week="-7" aria-label="Week before">${icon('left')}</button><div><b>${n === 0 ? 'This week' : n === 1 ? 'Next week' : n === -1 ? 'Last week' : fmt(days[0], { day: 'numeric', month: 'long' })}</b><small>${fmt(days[0], { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short' })}</small></div><button class="arrow" data-week="7" aria-label="Week after">${icon('right')}</button></div>
-    <div class="card" style="padding:0.25rem 0.9rem">${days.map(d => { const ms = mealsOn(d); return `<div class="mealday ${d === todayIso() ? 'today' : ''}"><div class="d">${fmt(d, { weekday: 'short' })}<b>${Number(d.slice(8))}</b></div><div>${ms.map(mealCard).join('')}${ms.length ? '' : `<button class="free" data-newmeal="${d}" aria-label="${fmt(d)}: add a meal">${icon('add')} Add</button>`}</div></div>`; }).join('')}</div>
+    <div class="card" style="padding:0.25rem 0.9rem">${days.map(d => { const ms = mealsOn(d); return `<div class="mealday ${d === todayIso() ? 'today' : ''} ${d === dayOpen() ? 'on' : ''}"><button class="d" data-pick="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, add something">${fmt(d, { weekday: 'short' })}<b>${Number(d.slice(8))}</b></button><div>${ms.map(mealCard).join('')}${ms.length ? '' : `<button class="free" data-newmeal="${d}" aria-label="${fmt(d)}: add a meal">${icon('add')} Add</button>`}</div></div>`; }).join('')}</div>
     ${g ? `<button class="btn light block" data-list="${g.id}">${icon('cart')} Groceries · ${open(g)} to buy</button>` : ''}`;
 }
 
@@ -480,7 +480,7 @@ function mealSheet(m = {}) {
   const isNew = !m.id, rows = (m.needs || []).map(n => ({ ...n })), past = [...new Map(S.meals.filter(x => x.id !== m.id && x.needs.length).map(x => [x.title.toLowerCase(), x])).values()].slice(-12).reverse();
   let slot = m.slot || 'dinner';
   sheet(`<h2>${isNew ? 'New meal' : 'Meal'}</h2>
-    <label for="m-t">What do we eat?</label><input id="m-t" value="${esc(m.title)}" placeholder="Lasagne" maxlength="80" autocomplete="off">
+    <label for="m-t">What do we eat?</label><div class="addrow"><input id="m-t" value="${esc(m.title)}" placeholder="Lasagne" maxlength="80" autocomplete="off"><button type="button" class="mic" id="m-mic" style="background:var(--tint)" aria-label="Say the dish">${icon('mic')}</button></div>
     ${isNew && past.length ? `<div class="chips" style="margin-top:0.5rem">${past.map((x, k) => `<button type="button" class="chip" data-past="${k}">${esc(x.title)}</button>`).join('')}</div>` : ''}
     <div class="grid2"><div><label for="m-d">Day</label><input id="m-d" type="date" value="${m.date || todayIso()}"></div><div><label for="m-c">Who cooks</label><select id="m-c">${opts([['', 'Not decided'], ...S.people.map(p => [p.id, `${p.emoji} ${p.name}`])], m.cook)}</select></div></div>
     <div class="seg" style="margin:0.7rem 0 0">${[['lunch', 'Lunch'], ['dinner', 'Dinner']].map(([v, l]) => `<button type="button" data-slot="${v}" aria-selected="${slot === v}">${l}</button>`).join('')}</div>
@@ -498,6 +498,7 @@ function mealSheet(m = {}) {
     };
     const add = () => { rows.push(...split($('#m-n', el).value).map(x => ({ item: x.text, qty: '' }))); $('#m-n', el).value = ''; draw(); };
     draw(); if (isNew) setTimeout(() => $('#m-t', el)?.focus(), 60);
+    $('#m-mic', el).onclick = e => { dirty = true; dictate($('#m-t', el), e.currentTarget); };
     $('#m-add', el).onclick = add; $('#m-n', el).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
     $$('[data-past]', el).forEach(b => b.onclick = () => { const x = past[b.dataset.past]; $('#m-t', el).value = x.title; $('#m-note', el).value ||= x.note || ''; rows.splice(0, rows.length, ...x.needs.map(n => ({ ...n }))); dirty = true; draw(); });
     $$('[data-slot]', el).forEach(b => b.onclick = () => { slot = b.dataset.slot; dirty = true; $$('[data-slot]', el).forEach(x => x.setAttribute('aria-selected', x === b)); });
@@ -703,10 +704,10 @@ function describe(a) {
     case 'edit_item': return [['edit', it.text, info(a.text && `Now “${a.text}”`, a.qty, a.area, a.due && dayName(a.due))]];
     case 'clear_done': return [['trash', S.lists.find(l => l.id === a.list_id).name, 'Clear what is done']];
     case 'add_list': return [['list', a.name, info(a.kind === 'todo' ? 'New to-do list' : 'New shopping list', a.see === 'me' && 'only you see it')]];
-    case 'add_event': return [['plan', a.title, info(`${dayName(a.date, true)}${a.end ? ` – ${fmt(a.end)}` : ''}${time(a)}`, several(a.who), rep(a.repeat), a.place, a.see === 'me' && 'only you see it')]];
+    case 'add_event': return [['plan', a.title, info(`${a.date && a.end ? dayName(a.date, true) : ''}${a.end ? ` – ${fmt(a.end)}` : ''}${time(a)}`, several(a.who), rep(a.repeat), a.place, a.see === 'me' && 'only you see it')]];
     case 'edit_event': return [['edit', ev.title, info(a.title && `Now “${a.title}”`, (a.date || a.from) && `${dayName(a.date || ev.date, true)}${time(a.from ? a : ev)}`, several(a.who), rep(a.repeat), a.place)]];
     case 'delete_event': return [['trash', ev.title, a.date ? `Only on ${fmt(a.date)}` : `Delete${ev.repeat ? ' all of them' : ` it on ${dayName(ev.date)}`}`]];
-    case 'add_meal': return [['cook', a.title, info(dayName(a.date, true), a.slot, a.ingredients && 'ingredients on the groceries')]];
+    case 'add_meal': return [['cook', a.title, info('Meal', a.ingredients && 'ingredients on the groceries')]];
     case 'edit_meal': return [['cook', meal.title, info(a.title && `Now “${a.title}”`, a.date && dayName(a.date, true), a.slot)]];
     case 'delete_meal': return [['trash', meal.title, `Remove it on ${dayName(meal.date)}`]];
     case 'add_trip': return [['travel', a.name, info('New trip', a.from && `${fmt(a.from)}${a.to ? ` – ${fmt(a.to)}` : ''}`)]];
@@ -739,10 +740,23 @@ async function run(a) {
     case 'add_trip': return api('POST', '/trips', b);
   }
 }
+/** The day somebody is looking at: today, the one tapped last if it is still on the screen, or none. */
+const weekShown = () => (ui.tab === 'meals' ? ui.week : ui.tab === 'calendar' && (isEasy() || ui.view === 'week') ? monday(ui.day) : null);
+function dayOpen() {
+  if (ui.tab === 'today') return todayIso();
+  if (ui.tab === 'calendar' && !weekShown()) return ui.day;
+  const w = weekShown(); return w && ui.picked >= w && ui.picked <= addDays(w, 6) ? ui.picked : null;
+}
+/** When a new meal or appointment is, to change before accepting. */
+const whenIn = a => a.type === 'add_meal' || (a.type === 'add_event' && !a.end);
+function dayOpts(sel) {
+  const from = weekShown() || todayIso(), days = Array.from({ length: 14 }, (_, i) => addDays(from, i)); if (sel && !days.includes(sel)) { days.push(sel); days.sort(); }
+  return opts([...(sel ? [] : [['', 'Which day?']]), ...days.map(d => [d, fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })])], sel);
+}
 /** The + of the whole app: pick what it is, or just say or type it, see what was understood, accept. */
-function ask(given = '') {
-  const day = ui.tab === 'calendar' ? ui.day : todayIso();
-  sheet(`<h2>Add</h2><div class="addgrid" id="kinds">${[['cal', 'plan', 'Appointment'], ['shop', 'cart', 'To buy'], ['meal', 'food', 'Meal'], ['todo', 'check', 'To do']].map(([a, ic, l]) => `<button class="a-${a}" data-kind="${a}"><span class="badge">${icon(ic)}</span>${l}</button>`).join('')}</div><div class="askv"><button class="askmic" id="mic" aria-label="Talk">${icon('mic')}</button><p class="askstate" id="st" aria-live="polite"></p>
+function ask(given = '', open = dayOpen()) {
+  const day = open || (weekShown() > todayIso() ? weekShown() : todayIso()), onList = ui.tab === 'lists' && S.lists.find(l => l.id === ui.list);
+  sheet(`<h2>Add${open ? ` <small class="muted">${dayName(open, true)}</small>` : onList ? ` <small class="muted">${esc(onList.name)}</small>` : ''}</h2><div class="addgrid" id="kinds">${[['cal', 'plan', 'Appointment'], ['shop', 'cart', 'To buy'], ['meal', 'food', 'Meal'], ['todo', 'check', 'To do']].map(([a, ic, l]) => `<button class="a-${a}" data-kind="${a}"><span class="badge">${icon(ic)}</span>${l}</button>`).join('')}</div><div class="askv"><button class="askmic" id="mic" aria-label="Talk">${icon('mic')}</button><p class="askstate" id="st" aria-live="polite"></p>
     <form id="fm" class="row" hidden><textarea id="tx" rows="1" maxlength="300" aria-label="What was heard" enterkeyhint="go"></textarea><button class="btn ember" id="go" aria-label="Send" hidden>${icon('right')}</button></form><div id="v-out" aria-live="polite"></div></div>`, (el, close) => {
     const out = $('#v-out', el), state = $('#st', el), form = $('#fm', el), input = $('#tx', el), mic = $('#mic', el), send = $('#go', el); let turn = 0;
     const kinds = $('#kinds', el); $$('[data-kind]', el).forEach(b => b.onclick = () => { if (rec) { rec.cancel(); rec = null; } ({ cal: () => eventSheet({ date: day }), meal: () => mealSheet({ date: day }), shop: () => quickItem('shop'), todo: () => quickItem('todo') })[b.dataset.kind](); });
@@ -759,18 +773,22 @@ function ask(given = '') {
     };
     const handle = async text => {
       const mine = ++turn; kinds.hidden = true; show(text); out.innerHTML = ''; state.innerHTML = '<span class="spinner"></span>'; let r;
-      try { r = S.ai ? await api('POST', '/ai/command', { text, today: todayIso(), tab: ui.tab, day: ui.tab === 'calendar' ? ui.day : null, list: ui.tab === 'lists' ? ui.list : null }) : { actions: [], no: 'This needs AI on the server.' }; } catch (e) { r = { actions: [], no: e.message }; }
+      try { r = S.ai ? await api('POST', '/ai/command', { text, today: todayIso(), tab: ui.tab, day: open, week: weekShown(), list: ui.tab === 'lists' ? ui.list : null }) : { actions: [], no: 'This needs AI on the server.' }; } catch (e) { r = { actions: [], no: e.message }; }
       if (mine !== turn || !el.isConnected) return;
       state.textContent = '';
       const trip = r.actions.find(a => a.type === 'trip'); if (trip) { state.innerHTML = `<span class="spinner"></span> Opening ${esc(S.trips.find(t => t.id === trip.trip_id).name)}…`; await openTrip(trip.trip_id, text); if (DEMO) close(); return; }
       const read = r.actions.find(a => a.type === 'read'), jump = r.actions.find(a => a.type === 'show'), changes = r.actions.filter(a => !['read', 'show'].includes(a.type));
       if (read) { const t = answer(read); out.innerHTML = `<p class="say">${esc(t)}</p>`; return speak(t); }
       if (jump && !changes.length) { close(); return go(jump.tab, { ...(jump.list_id && { list: jump.list_id }), ...(jump.date && { day: jump.date, month: monthStart(jump.date), week: monday(jump.date) }) }); }
+      const blank = changes.find(a => a.type === 'new_meal'); if (blank && changes.length === 1) return mealSheet({ date: blank.date || day, slot: blank.slot }); // which dish was not said
+      if (blank) changes.splice(changes.indexOf(blank), 1);
       if (!changes.length) { out.innerHTML = `<p class="say">${esc(r.no || 'I didn’t understand that. Could you say it a bit differently?')}</p>`; if (isEasy()) speak(r.no); return; }
-      out.innerHTML = `<ul class="changes">${changes.map((c, k) => describe(c).map(([ic, a, b], n, all) => { const w = n === all.length - 1 && whoIn(c); return `<li>${icon(ic)}<span class="grow"><b>${esc(a)}</b><small>${esc(b)}</small>${n === 0 && c.unsure ? `<small class="unsure">I don’t know “${esc(c.unsure.join('”, “'))}”</small>` : ''}${w ? `<label class="whosel">${w.label} <select data-who="${k}">${opts([['', w.none], ...S.people.map(p => [p.id, `${p.emoji} ${p.name}`])], w.get())}</select></label>` : ''}</span></li>`; }).join('')).join('')}</ul><button class="btn ember block accept" id="ok">${icon('check')} Accept</button>`;
-      if (isEasy()) speak(`${list(changes.flatMap(c => { const w = whoIn(c); return describe(c).map(([, a, b]) => `${a}, ${b}${w ? `, ${w.label} ${person(w.get())?.name || w.none}` : ''}`); }))}. Accept?`);
+      out.innerHTML = `<ul class="changes">${changes.map((c, k) => describe(c).map(([ic, a, b], n, all) => { const w = n === all.length - 1 && whoIn(c); return `<li>${icon(ic)}<span class="grow"><b>${esc(a)}</b><small>${esc(b)}</small>${n === 0 && c.unsure ? `<small class="unsure">I don’t know “${esc(c.unsure.join('”, “'))}”</small>` : ''}${w ? `<label class="whosel">${w.label} <select data-who="${k}">${opts([['', w.none], ...S.people.map(p => [p.id, `${p.emoji} ${p.name}`])], w.get())}</select></label>` : ''}${n === 0 && whenIn(c) ? `<span class="whosel"><select data-when="${k}" aria-label="Day">${dayOpts(c.date)}</select>${c.slot ? `<select data-part="${k}" aria-label="Lunch or dinner">${opts([['lunch', 'Lunch'], ['dinner', 'Dinner']], c.slot)}</select>` : ''}</span>` : ''}</span></li>`; }).join('')).join('')}</ul><button class="btn ember block accept" id="ok">${icon('check')} Accept</button>`;
+      if (isEasy()) speak(`${list(changes.flatMap(c => { const w = whoIn(c); return describe(c).map(([, a, b]) => `${a}, ${b}${w ? `, ${w.label} ${person(w.get())?.name || w.none}` : ''}`); }))}. ${changes.some(a => whenIn(a) && !a.date) ? 'Which day?' : 'Accept?'}`);
+      const ready = () => { $('#ok', out).disabled = changes.some(a => whenIn(a) && !a.date); }; ready();
+      $$('[data-when]', out).forEach(x => x.onchange = () => { changes[x.dataset.when].date = x.value || null; ready(); }); $$('[data-part]', out).forEach(x => x.onchange = () => { changes[x.dataset.part].slot = x.value; });
       $$('[data-who]', out).forEach(x => x.onchange = () => whoIn(changes[x.dataset.who]).set(x.value || null));
-      $('#ok', out).onclick = async e => { e.currentTarget.disabled = true; if (changes.some(a => a.ingredients)) state.innerHTML = '<span class="spinner"></span> Finding the ingredients…'; hush(); let n = 0; for (const a of changes) await run(a).then(() => { n++; }, x => toast(x.message, true)); await refresh({ force: true }); if (n === changes.length) { close(); toast('Done'); } else state.textContent = `${n} of ${changes.length} done`; };
+      $('#ok', out).onclick = async e => { e.currentTarget.disabled = true; if (changes.some(a => a.ingredients)) state.innerHTML = '<span class="spinner"></span> Finding the ingredients…'; hush(); let n = 0; for (const a of changes) await run(a).then(() => { n++; }, x => toast(x.message, true)); await refresh({ force: true }); if (n === changes.length) { close(); const w = changes.length === 1 && whenIn(changes[0]) && changes[0]; toast(w ? `${w.title}: ${dayName(w.date, true)}` : 'Done'); } else state.textContent = `${n} of ${changes.length} done`; };
     };
     mic.onclick = start; input.oninput = () => { send.hidden = false; }; input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); } }; form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); };
     if (S.voice?.hear) api('POST', '/ai/warm').catch(() => {});
@@ -791,9 +809,10 @@ $('#app').addEventListener('click', e => {
   if (d.month) return toMonth(Number(d.month));
   if (d.week) { ui.week = addDays(ui.week, Number(d.week)); return render(); }
   if (d.ev) { const x = allEvents().find(y => y.id === d.ev); return x && eventSheet(x, d.on); }
-  if (d.newev) return eventSheet({ date: d.newev });
+  if (d.newev) { ui.picked = d.newev; render(); return ask('', d.newev); }
   if (d.meal) return mealSheet(S.meals.find(m => m.id === d.meal));
-  if (d.newmeal) return mealSheet({ date: d.newmeal });
+  if (d.newmeal) { ui.picked = d.newmeal; return mealSheet({ date: d.newmeal }); }
+  if (d.pick) { ui.picked = d.pick; render(); return ask('', d.pick); }
   if (d.list) return go('lists', { list: d.list });
   if (d.item) { const l = S.lists.find(x => x.items.some(i => i.id === d.item)); return l && itemSheet(l.items.find(i => i.id === d.item), l); }
   if (d.tick) {

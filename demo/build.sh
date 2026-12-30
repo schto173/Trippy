@@ -10,7 +10,7 @@ cp public/icons/sledge-192.png dist-demo/logo.png
 # the family app runs its real rules in the browser
 sed "s#'./public/cal.js'#'./cal.js'#" family.js > dist-demo/family.js
 cp login.js dist-demo/login.js
-{ echo "import { addDays, isDate, isTime, occurrences, REPEATS, weekday } from './cal.js'; import { whoAre, whoIs } from './names.js';"; sed -n '/^export const ONLY/,/^export async function understand/p' homeai.js | sed '$d'; } > dist-demo/homeai-check.js
+{ echo "import { addDays, daysBetween, isDate, isTime, occurrences, REPEATS, weekday } from './cal.js'; import { whoAre, whoIs } from './names.js';"; sed -n '/^export const ONLY/,/^export async function understand/p' homeai.js | sed '$d'; } > dist-demo/homeai-check.js
 sed -e 's#<title>Trip Planner</title>#<title>Trip planner preview</title>\n  <script>window.DEMO_HOME = "\#home"; addEventListener("click", e => { if (e.target.closest("a[href=\\"\#home\\"]")) { e.preventDefault(); parent.postMessage("home", "*"); } }, true);</script>#' \
     -e '/rel="manifest"/d; /rel="icon"/d; /apple-touch-icon/d' -e 's#="/\(vendor\|style\|app\)#="\1#g' \
     -e 's#<script type="module" src="app.js"></script>#<script src="demo-api.js"></script>\n  <script type="module" src="app.js"></script>#' \

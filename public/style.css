@@ -625,4 +625,5 @@ html.easy .seg .ic { display: none; }
 .whosel { display: flex; align-items: center; gap: 0.5rem; margin: 0.45rem 0 0; font-size: 0.9rem; font-weight: 600; color: var(--muted); }
 .whosel select { width: auto; flex: 0 1 auto; min-height: 2.75rem; padding: 0.3rem 0.7rem; font-size: 1rem; font-weight: 650; }
 .changes small.unsure { color: var(--red); font-weight: 650; }
+.whosel select + select { flex: none !important; }
 html.easy .whosel { color: #000; font-size: 1.05rem; flex-wrap: wrap; }

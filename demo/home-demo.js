@@ -40,16 +40,17 @@ try { const old = JSON.parse(ls.get(KEEP)); store = new Store(); for (const [k, 
 
 window.HOME_KEY = ls.get('home-demo-key');
 /** Stands in for the AI: a few patterns, then the same gate as on the server. */
-function pretend(text, st) {
-  if (/\b(paid|owes?|costs?|euros?|€)\b/i.test(text) && st.trips[0]) return [{ type: 'trip', trip_id: st.trips[0].id }];
+function pretend(text, st, at) {
+  if (/\b(paid|owes?|costs?|euros?|€)\b/i.test(text) && st.trips[0]) return [{ type: 'trip', trip_id: st.trips[0].id, about: 'money' }];
   const s = text.toLowerCase().replace(/[.!?]+$/, ''), cap = x => x.trim().replace(/^./, c => c.toUpperCase()), days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const wd = days.findIndex(x => s.includes(x)), date = /tomorrow/.test(s) ? d(1) : wd >= 0 ? d(((wd - t.getDay() + 7) % 7) || 7) : d(0), tm = /\b(?:at )?(\d{1,2})(?::(\d\d))?\s*(am|pm)?\b/.exec(s.replace(/\d+ (l|kg|g)\b/g, '')), hour = tm && Number(tm[1]) % 24;
   const from = tm && (tm[3] || /\bat \d/.test(s) || tm[2]) ? `${pad(tm[3] === 'pm' && hour < 12 ? hour + 12 : !tm[3] && hour < 8 ? hour + 12 : hour)}:${tm[2] || '00'}` : null;
   if (/^(what|when|which|read|is there)/.test(s)) { const l = st.lists.find(x => s.includes(x.name.toLowerCase())); if (l) return [{ type: 'read', what: 'list', list_id: l.id }]; if (/week/.test(s)) return [{ type: 'read', what: 'week' }]; if (/eat|dinner|meal/.test(s)) return [{ type: 'read', what: 'meals' }]; if (/to do|todo/.test(s)) return [{ type: 'read', what: 'todos' }]; if (/today|tomorrow|day|plan|on\b/.test(s) && !/capital|weather|joke|president/.test(s)) return [{ type: 'read', what: 'day', date }]; return []; }
   if (/^(show|open)/.test(s)) return [{ type: 'show', tab: /list/.test(s) ? 'lists' : /meal/.test(s) ? 'meals' : /trip/.test(s) ? 'trips' : 'calendar', date }];
   const who = st.people.filter(p => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(s)).map(p => p.id), clean = x => cap(x.replace(/\b(on |this |next )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|tomorrow|today)\b/gi, '').replace(/\b(at )?\d{1,2}(:\d\d)?\s*(am|pm)?\s*$/i, '').replace(/\b(at )\d{1,2}(:\d\d)?\s*(am|pm)?/i, '').replace(/\s+/g, ' '));
-  const meal = /^(?:let'?s (?:eat|cook)|we eat|cook)\s+(.+)/i.exec(text); if (meal) return [{ type: 'add_meal', title: clean(meal[1]), date }];
-  if (from || (wd >= 0 && !/^(add|buy)/.test(s))) return [{ type: 'add_event', title: clean(text.replace(/^add /i, '')), date, from, who }];
+  const meal = /^(?:let'?s (?:eat|cook)|we eat|cook)\s+(.+)/i.exec(text); if (meal) return [{ type: 'add_meal', title: clean(meal[1]), date, day_said: /to(day|morrow|night)/.test(s) || wd >= 0 ? 'x' : '' }];
+  const day_said = wd >= 0 || /to(day|morrow)/.test(s) ? 'x' : '', dish = /^add\s+(.+)/i.exec(text); if (dish && (at.tab === 'meals' || /\b(soup|pasta|pizza|curry|dish|lasagne|salad)\b/.test(s)) && at.tab !== 'lists') return [{ type: 'add_meal', title: /^this (dish|meal)$/.test(clean(dish[1]).toLowerCase()) ? '' : clean(dish[1]), date, day_said }];
+  if (from || (wd >= 0 && !/^(add|buy)/.test(s))) return [{ type: 'add_event', title: clean(text.replace(/^add /i, '')), date, day_said, from, who }];
   const m = /^(?:add|buy|we need|get)\s+(.+?)(?:\s+(?:to|on)\s+(?:the\s+)?(.+))?$/i.exec(text.replace(/[.!?]+$/, '')); if (!m) return [];
   const list = (m[2] && st.lists.find(l => l.name.toLowerCase().includes(m[2].toLowerCase().replace(/ list$/, '').trim()))) || st.lists.find(l => l.main);
   return [{ type: 'add_items', list_id: list.id, items: m[1].split(/,| and /).map(cap) }];
@@ -65,7 +66,7 @@ window.HOME_DEMO = async (method, path, body, key) => {
   else if (/^\/peek\//.test(path)) r = f.peek(...path.split('/').slice(2)); else if (/^\/join\//.test(path)) r = body.ticket ? door.finish(body, path.split('/')[2]) : f.join(path.split('/')[2], { name: body.name, emoji: body.emoji });
   else {
     const me = f.me(key); if (!me) fail('Please sign in again with your link', 401);
-    if (path === '/ai/command') { const a = checkActions(pretend(body.text, f.state(me)), f.state(me)); r = a.length ? { actions: a } : { actions: [], no: ONLY }; }
+    if (path === '/ai/command') { const a = checkActions(pretend(body.text, f.state(me), body), f.state(me), { at: body, text: body.text }); r = a.length ? { actions: a } : { actions: [], no: ONLY }; }
     else if (path === '/ai/ingredients') { const x = DISHES.find(([re]) => re.test(body.dish)); r = { needs: (x ? x[1] : 'Potatoes 1 kg|Vegetables 500 g|Cream 200 ml').split('|').map(i => { const [, item, qty] = /^(\D+) (.+)$/.exec(i); return { item, qty }; }) }; }
     else if (path.startsWith('/ai/')) r = {};
     else if (path === '/me/email') fixed(f.freeEmail(body.email), `for ${me.id}`); else if (path === '/me/email/confirm') { door.check(body.email, body.code, `for ${me.id}`); store.put('person', { ...me, email: body.email }); }

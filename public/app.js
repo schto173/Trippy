@@ -2645,7 +2645,8 @@ function describe(a) {
 
 /** The people in a change, each can be corrected before accepting. -> [[field, label, may stay open]] */
 const peopleIn = a => ({ add_cost: [['paid_by', 'Paid by']], paid_back: [['from', 'From'], ['to', 'To']], claim: [['who', 'Brings it']] })[a.type] || (a.type === 'edit_cost' && 'paid_by' in a ? [['paid_by', 'Paid by']] : ['add_need', 'add_bring', 'edit_bring'].includes(a.type) && ('who' in a && (a.who || a.unsure)) ? [['who', 'Brings it']] : []);
-const changeRow = (a, k) => { const [ic, what, info] = describe(a); return `<li>${icon(ic)}<span class="grow"><b>${esc(what)}</b>${info ? `<small>${esc(info)}</small>` : ''}${a.unsure ? `<small class="unsure">I don’t know “${esc(a.unsure.join('”, “'))}”</small>` : ''}${peopleIn(a).map(([f, l]) => `<label class="whosel">${l} <select data-who="${k}:${f}">${a[f] == null ? '<option value="">Who?</option>' : ''}${opts(S.members.map(m => [m.id, `${m.emoji} ${m.name}`]), a[f])}</select></label>`).join('')}</span></li>`; };
+const planWhen = (a, k) => (a.type !== 'plan' ? '' : `<span class="whosel"><select data-when="${k}:date" aria-label="Day">${opts([...new Set([...tripDays(), a.date])].sort().map(d => [d, fmtDay(d, true)]), a.date)}</select><select data-when="${k}:slot" aria-label="Part of the day">${opts(SLOTS.map(s => [s.id, s.label]), a.slot)}</select></span>`);
+const changeRow = (a, k) => { const [ic, what, info] = describe(a); return `<li>${icon(ic)}<span class="grow"><b>${esc(what)}</b>${info ? `<small>${esc(info)}</small>` : ''}${a.unsure ? `<small class="unsure">I don’t know “${esc(a.unsure.join('”, “'))}”</small>` : ''}${peopleIn(a).map(([f, l]) => `<label class="whosel">${l} <select data-who="${k}:${f}">${a[f] == null ? '<option value="">Who?</option>' : ''}${opts(S.members.map(m => [m.id, `${m.emoji} ${m.name}`]), a[f])}</select></label>`).join('')}${planWhen(a, k)}</span></li>`; };
 /** Talk, see what was understood, accept. Nothing is read out or explained before that. */
 function assistant(given = '') {
   if (rec) { rec.cancel(); rec = null; }
@@ -2705,6 +2706,7 @@ function assistant(given = '') {
         <button class="btn ember block accept" id="v-yes">${icon('check')} Accept</button>` : ''}`;
       const yes = $('#v-yes', out), ready = () => { if (yes) yes.disabled = changes.some(a => peopleIn(a).some(([f]) => a[f] == null)); }; ready();
       out.querySelectorAll('[data-who]').forEach(x => x.onchange = () => { const [k, f] = x.dataset.who.split(':'); changes[k][f] = Number(x.value) || null; ready(); });
+      out.querySelectorAll('[data-when]').forEach(x => x.onchange = () => { const [k, f] = x.dataset.when.split(':'); changes[k][f] = x.value; });
       if (yes) yes.onclick = async () => {
         if (yes.disabled) return; yes.disabled = true;
         const failed = [];
