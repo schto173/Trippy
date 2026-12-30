@@ -2,6 +2,7 @@
 import { icon } from './icons.js';
 import { addDays, addMonths, daysBetween, monday, monthStart, occurrences, onDay, REPEATS } from './cal.js';
 import { setupSpeech, speak as talk, hush, listen, canListen } from './speech.js';
+import { foodKey, mergeNeeds } from './recipes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -479,38 +480,55 @@ const mins = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)), clock = m => 
 function mealSheet(m = {}) {
   const isNew = !m.id, rows = (m.needs || []).map(n => ({ ...n })), past = [...new Map(S.meals.filter(x => x.id !== m.id && x.needs.length).map(x => [x.title.toLowerCase(), x])).values()].slice(-12).reverse();
   let slot = m.slot || 'dinner';
+  let filled = m.filled || (m.needs?.length ? { title: m.title, people: m.people || S.people.length } : null);
   sheet(`<h2>${isNew ? 'New meal' : 'Meal'}</h2>
     <label for="m-t">What do we eat?</label><div class="addrow"><input id="m-t" value="${esc(m.title)}" placeholder="Lasagne" maxlength="80" autocomplete="off"><button type="button" class="mic" id="m-mic" style="background:var(--tint)" aria-label="Say the dish">${icon('mic')}</button></div>
     ${isNew && past.length ? `<div class="chips" style="margin-top:0.5rem">${past.map((x, k) => `<button type="button" class="chip" data-past="${k}">${esc(x.title)}</button>`).join('')}</div>` : ''}
     <div class="grid2"><div><label for="m-d">Day</label><input id="m-d" type="date" value="${m.date || todayIso()}"></div><div><label for="m-c">Who cooks</label><select id="m-c">${opts([['', 'Not decided'], ...S.people.map(p => [p.id, `${p.emoji} ${p.name}`])], m.cook)}</select></div></div>
+    <label for="m-p">For how many people</label><input id="m-p" type="number" inputmode="numeric" min="1" max="50" value="${esc(m.people || S.people.length)}">
     <div class="seg" style="margin:0.7rem 0 0">${[['lunch', 'Lunch'], ['dinner', 'Dinner']].map(([v, l]) => `<button type="button" data-slot="${v}" aria-selected="${slot === v}">${l}</button>`).join('')}</div>
     <div class="section-title">${icon('cart')} Ingredients <span class="count">ticked = to buy</span></div>
     <div id="needs"></div>
     <div class="addrow"><label for="m-n" class="sr">Add ingredients</label><input id="m-n" placeholder="Mince, onions…" autocomplete="off"><button type="button" class="btn light" id="m-add" aria-label="Add">${icon('add')}</button></div>
-    ${S.ai ? `<button type="button" class="btn light block" id="m-ai">${icon('sparkle')} Fill in the ingredients</button>` : ''}
+    ${S.ai ? `<button type="button" class="btn light block" id="m-ai"></button>` : ''}
     <label for="m-note">Note or link to the recipe</label><textarea id="m-note" rows="2">${esc(m.note)}</textarea>
     <div class="actions">${isNew ? '<button class="btn ghost" data-close>Cancel</button>' : `<button class="btn danger" id="del">${icon('trash')} Delete</button>`}<button class="btn ember" id="ok">Save</button></div>`, (el, close) => {
+    const heads = () => Math.max(1, Math.min(50, Math.trunc(Number($('#m-p', el).value)) || S.people.length));
+    const newDish = () => !!filled && foodKey(filled.title) !== foodKey($('#m-t', el).value);
+    // the button is only there when it would change something
+    const offer = () => {
+      const b = $('#m-ai', el); if (!b || b.disabled) return;
+      const made = filled && rows.length;
+      b.hidden = !!made && !newDish() && filled.people === heads();
+      b.innerHTML = `${icon('sparkle')} ${!made ? 'Fill in the ingredients' : newDish() ? 'Update for the new dish' : `Update amounts for ${heads()}`}`;
+    };
     const draw = () => {
+      offer();
       $('#needs', el).innerHTML = rows.map((n, k) => `<div class="need-row ${n.have ? 'off' : ''}"><button type="button" class="check ${n.have ? '' : 'on'}" data-have="${k}" aria-pressed="${!n.have}" aria-label="${esc(n.item)}: ${n.have ? 'we have it' : 'buy it'}">${n.have ? '' : icon('check')}</button><input class="grow" data-k="${k}" data-f="item" value="${esc(n.item)}" aria-label="Ingredient"><input class="qty" data-k="${k}" data-f="qty" value="${esc(n.qty)}" placeholder="Amount" aria-label="How much ${esc(n.item)}"><button type="button" class="icon-only" data-rm="${k}" aria-label="Remove ${esc(n.item)}">${icon('trash')}</button></div>`).join('');
       $$('[data-k]', el).forEach(x => x.oninput = () => { rows[x.dataset.k][x.dataset.f] = x.value; });
       $$('[data-have]', el).forEach(b => b.onclick = () => { const n = rows[b.dataset.have]; n.have = !n.have; dirty = true; draw(); });
       $$('[data-rm]', el).forEach(b => b.onclick = () => { rows.splice(Number(b.dataset.rm), 1); dirty = true; draw(); });
     };
     const add = () => { rows.push(...split($('#m-n', el).value).map(x => ({ item: x.text, qty: '' }))); $('#m-n', el).value = ''; draw(); };
-    draw(); if (isNew) setTimeout(() => $('#m-t', el)?.focus(), 60);
+    draw(); $('#m-t', el).addEventListener('input', offer); $('#m-p', el).oninput = offer; if (isNew) setTimeout(() => $('#m-t', el)?.focus(), 60);
     $('#m-mic', el).onclick = e => { dirty = true; dictate($('#m-t', el), e.currentTarget); };
     $('#m-add', el).onclick = add; $('#m-n', el).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
-    $$('[data-past]', el).forEach(b => b.onclick = () => { const x = past[b.dataset.past]; $('#m-t', el).value = x.title; $('#m-note', el).value ||= x.note || ''; rows.splice(0, rows.length, ...x.needs.map(n => ({ ...n }))); dirty = true; draw(); });
+    $$('[data-past]', el).forEach(b => b.onclick = () => { const x = past[b.dataset.past]; $('#m-t', el).value = x.title; $('#m-note', el).value ||= x.note || ''; rows.splice(0, rows.length, ...x.needs.map(n => ({ ...n }))); filled = x.filled || { title: x.title, people: x.people || S.people.length }; dirty = true; draw(); });
     $$('[data-slot]', el).forEach(b => b.onclick = () => { slot = b.dataset.slot; dirty = true; $$('[data-slot]', el).forEach(x => x.setAttribute('aria-selected', x === b)); });
-    $('#m-ai', el)?.addEventListener('click', e => busy(e.currentTarget, 'One moment…', async () => {
-      const dish = $('#m-t', el).value.trim(); if (!dish) { $('#m-t', el).focus(); throw new Error('What do you want to cook?'); }
-      const r = await api('POST', '/ai/ingredients', { dish, people: S.people.length, lang: (navigator.language || 'en').slice(0, 2) }), has = new Set(rows.map(n => n.item.toLowerCase()));
-      if (!r.needs.length) throw new Error('I don’t know that dish. Type the ingredients yourself');
-      if (!el.isConnected) return; rows.push(...r.needs.filter(n => !has.has(n.item.toLowerCase()))); dirty = true; draw();
-    }));
+    $('#m-ai', el)?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      await busy(btn, 'One moment…', async () => {
+        const dish = $('#m-t', el).value.trim(); if (!dish) { $('#m-t', el).focus(); throw new Error('What do you want to cook?'); }
+        const people = heads(), other = newDish(), fresh = await ingredients(dish, people, rows.map(n => n.item).filter(Boolean));
+        if (!fresh.length) throw new Error('I don’t know that dish. Type the ingredients yourself');
+        if (!el.isConnected) return;
+        rows.splice(0, rows.length, ...mergeNeeds(rows, fresh, other)); filled = { title: dish, people }; dirty = true; draw();
+      });
+      offer();
+    });
     $('#ok', el).onclick = async () => {
       if ($('#m-n', el).value.trim()) add();
-      const b = { title: $('#m-t', el).value, date: $('#m-d', el).value, slot, cook: $('#m-c', el).value || null, note: $('#m-note', el).value, needs: rows };
+      const b = { title: $('#m-t', el).value, date: $('#m-d', el).value, slot, cook: $('#m-c', el).value || null, note: $('#m-note', el).value, needs: rows, people: Number($('#m-p', el).value) || null, filled };
       if (!b.title.trim()) { $('#m-t', el).focus(); return toast('What do you want to eat?', true); }
       const n = rows.filter(x => x.item.trim() && !x.have).length;
       await act(() => (isNew ? api('POST', '/meals', b) : api('PATCH', `/meals/${m.id}`, b)), n ? `Saved, ${n} on the groceries` : 'Saved'); if (ui.tab === 'meals') ui.week = monday(b.date); close();
@@ -707,8 +725,8 @@ function describe(a) {
     case 'add_event': return [['plan', a.title, info(`${a.date && a.end ? dayName(a.date, true) : ''}${a.end ? ` – ${fmt(a.end)}` : ''}${time(a)}`, several(a.who), rep(a.repeat), a.place, a.see === 'me' && 'only you see it')]];
     case 'edit_event': return [['edit', ev.title, info(a.title && `Now “${a.title}”`, (a.date || a.from) && `${dayName(a.date || ev.date, true)}${time(a.from ? a : ev)}`, several(a.who), rep(a.repeat), a.place)]];
     case 'delete_event': return [['trash', ev.title, a.date ? `Only on ${fmt(a.date)}` : `Delete${ev.repeat ? ' all of them' : ` it on ${dayName(ev.date)}`}`]];
-    case 'add_meal': return [['cook', a.title, info('Meal', a.ingredients && 'ingredients on the groceries')]];
-    case 'edit_meal': return [['cook', meal.title, info(a.title && `Now “${a.title}”`, a.date && dayName(a.date, true), a.slot)]];
+    case 'add_meal': return [['cook', a.title, info('Meal', a.people && `for ${a.people}`, a.ingredients && 'ingredients on the groceries')]];
+    case 'edit_meal': return [['cook', meal.title, info(a.title && `Now “${a.title}”`, a.date && dayName(a.date, true), a.slot, a.people && `for ${a.people}`, a.add && `Add ${a.add.map(x => x.item).join(', ')}`)]];
     case 'delete_meal': return [['trash', meal.title, `Remove it on ${dayName(meal.date)}`]];
     case 'add_trip': return [['travel', a.name, info('New trip', a.from && `${fmt(a.from)}${a.to ? ` – ${fmt(a.to)}` : ''}`)]];
   }
@@ -722,6 +740,7 @@ const whoIn = a => {
   if (/_meal$/.test(a.type) && 'cook' in a) return { label: 'Cooks', none: 'Not decided', get: () => a.cook, set: v => { a.cook = v; } };
   return null;
 };
+const ingredients = (dish, people, listed = []) => api('POST', '/ai/ingredients', { dish, people, listed, lang: (navigator.language || 'en').slice(0, 2) }).then(r => r.needs);
 async function run(a) {
   const { type, unsure, event_id, item_id, meal_id, ...b } = a;
   switch (type) {
@@ -734,8 +753,18 @@ async function run(a) {
     case 'add_event': return api('POST', '/events', b);
     case 'edit_event': return api('PATCH', `/events/${event_id}`, b);
     case 'delete_event': return a.date ? api('POST', `/events/${event_id}/skip`, { date: a.date }) : api('DELETE', `/events/${event_id}`);
-    case 'add_meal': return api('POST', '/meals', { ...b, needs: a.ingredients ? (await api('POST', '/ai/ingredients', { dish: a.title, people: S.people.length, lang: (navigator.language || 'en').slice(0, 2) })).needs : [] });
-    case 'edit_meal': return api('PATCH', `/meals/${meal_id}`, b);
+    case 'add_meal': {
+      const people = b.people || S.people.length, needs = a.ingredients ? await ingredients(a.title, people) : [];
+      return api('POST', '/meals', { ...b, people, needs: needs.map(n => ({ ...n, auto: true })), filled: needs.length ? { title: a.title, people } : null });
+    }
+    case 'edit_meal': {
+      const { add = [], ...change } = b, m = S.meals.find(x => x.id === meal_id), title = change.title || m.title, people = change.people || m.people || S.people.length;
+      const made = m.filled || (m.needs.length ? { title: m.title, people: m.people || S.people.length } : null), newDish = !!made && foodKey(made.title) !== foodKey(title);
+      let needs = [...m.needs, ...add.filter(x => !m.needs.some(n => foodKey(n.item) === foodKey(x.item)))], filled = made;
+      // another dish or another number of people: the list follows, if there was one
+      if (made && (newDish || made.people !== people)) await ingredients(title, people, needs.map(n => n.item)).then(fresh => { if (fresh.length) { needs = mergeNeeds(needs, fresh, newDish); filled = { title, people }; } }, () => toast('The ingredients could not be updated', true));
+      return api('PATCH', `/meals/${meal_id}`, { ...change, needs, filled });
+    }
     case 'delete_meal': return api('DELETE', `/meals/${meal_id}`);
     case 'add_trip': return api('POST', '/trips', b);
   }

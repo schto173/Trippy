@@ -145,8 +145,12 @@ export class Family {
     const d = { ...old, ...b }, title = str(d.title, 80), cook = this.s.get('person', d.cook);
     if (!title) fail('What do you want to eat?');
     if (!isDate(d.date)) fail('Which day?');
-    const seen = new Set(), needs = (Array.isArray(d.needs) ? d.needs : []).map(n => ({ item: str(n?.item, 80), qty: str(n?.qty, 40), have: !!n?.have })).filter(n => n.item && !seen.has(n.item.toLowerCase()) && seen.add(n.item.toLowerCase())).slice(0, 40);
-    return { title, date: d.date, slot: d.slot === 'lunch' ? 'lunch' : 'dinner', cook: cook?.family === me.family ? cook.id : null, note: text(d.note), needs };
+    const seen = new Set(), needs = (Array.isArray(d.needs) ? d.needs : []).map(n => ({ item: str(n?.item, 80), qty: str(n?.qty, 40), have: !!n?.have, ...(n?.auto && { auto: true }) })).filter(n => n.item && !seen.has(n.item.toLowerCase()) && seen.add(n.item.toLowerCase())).slice(0, 40);
+    const count = v => (Number(v) >= 1 ? Math.min(50, Math.trunc(Number(v))) : null), people = count(d.people) || this.people(me.family).length;
+    // what the ingredients were worked out for; a list from before this was noted belongs to the old name and number
+    const made = d.filled || (old.needs?.length ? { title: old.title, people: old.people || this.people(me.family).length } : null);
+    const filled = made && needs.length ? { title: str(made.title, 80), people: count(made.people) || people } : null;
+    return { title, date: d.date, slot: d.slot === 'lunch' ? 'lunch' : 'dinner', cook: cook?.family === me.family ? cook.id : null, note: text(d.note), needs, people, filled };
   }
   eventFrom(me, b, old = {}) {
     const d = { ...old, ...b }, title = str(d.title, 100), family = new Set(this.people(me.family).map(p => p.id));

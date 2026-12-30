@@ -7,6 +7,7 @@ import { isBuy } from './public/costs.js';
 import { townOf } from './public/day.js';
 import { isMapsLink } from './public/places.js';
 import { parseCoordsFromUrl } from './ai.js';
+import { filledMark } from './public/recipes.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS bring (
   assignee_id INTEGER, done INTEGER DEFAULT 0, note TEXT, created_by INTEGER
 );`;
 
-const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'source_url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather', 'slots'];
+const headcount = v => (Number(v) >= 1 ? Math.min(50, Math.trunc(Number(v))) : null);
+const IDEA_FIELDS = ['kind', 'title', 'description', 'details', 'parking', 'url', 'source_url', 'maps_url', 'route_url', 'place', 'lat', 'lng', 'stay_id', 'duration', 'cost', 'dogs', 'weather', 'slots', 'people'];
 const SCHED_FIELDS = ['date', 'slot', 'kind', 'title', 'idea_id', 'note', 'cook_id', 'participants'];
 const BRING_FIELDS = ['item', 'qty', 'category', 'assignee_id', 'done', 'note', 'idea_id', 'each', 'buy', 'done_by'];
 const STAY_FIELDS = ['name', 'address', 'lat', 'lng', 'start_date', 'end_date'];
@@ -84,6 +86,8 @@ export function openDb(path = ':memory:') {
   for (const col of ['image_url', 'image_page', 'image_credit', 'route_checked', 'pin_exact', 'maps_url']) {
     if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} TEXT`);
   }
+  // people: for how many a dish is cooked (empty = the whole group); filled: what the ingredients were made for
+  for (const [col, type] of [['people', 'INTEGER'], ['filled', 'TEXT']]) if (!db.prepare('PRAGMA table_info(ideas)').all().some(c => c.name === col)) db.exec(`ALTER TABLE ideas ADD COLUMN ${col} ${type}`);
   // a Komoot link belongs in the route field, wherever it was typed
   for (const i of db.prepare('SELECT id, url FROM ideas WHERE url IS NOT NULL AND route_url IS NULL').all()) {
     if (komootRoute(i.url)) db.prepare('UPDATE ideas SET route_url = ?, url = NULL WHERE id = ?').run(komootRoute(i.url).url, i.id);
@@ -236,7 +240,9 @@ export function openDb(path = ':memory:') {
     addIdea(memberId, data) {
       const d = sortLinks(pick(data, IDEA_FIELDS));
       if (!d.title) throw new Error('title required');
-      const id = insert('ideas', { ...d, created_by: memberId });
+      if ('people' in d) d.people = headcount(d.people);
+      // the list that comes with a new idea was worked out for the whole group
+      const id = insert('ideas', { ...d, created_by: memberId, ...(data.needs?.length && { filled: filledMark(d.title) }) });
       for (const n of Array.isArray(data.needs) ? data.needs.slice(0, 30) : []) {
         if (n?.item) insert('bring', { ...pick(n, ['item', 'qty', 'category', 'each']), idea_id: id, created_by: memberId });
       }
@@ -263,6 +269,11 @@ export function openDb(path = ':memory:') {
       else if (old.parking_auto && changes.route_url !== undefined && changes.route_url !== old.route_url) {
         Object.assign(changes, { parking: null, parking_lat: null, parking_lng: null, parking_auto: null });
       }
+      if ('people' in changes) changes.people = headcount(changes.people);
+      const renamed = changes.title !== undefined && changes.title !== old.title, resized = 'people' in changes && changes.people !== old.people;
+      if (data.filled === true) changes.filled = filledMark(changes.title ?? old.title, 'people' in changes ? changes.people : old.people);
+      // a list from before this was noted belongs to the old name and number
+      else if (!old.filled && (renamed || resized) && db.prepare('SELECT 1 FROM bring WHERE idea_id = ?').get(id)) changes.filled = filledMark(old.title, old.people);
       update('ideas', id, changes);
       if (old.hidden && changes.title && changes.title !== old.title) {
         db.prepare("UPDATE schedule SET title = CASE WHEN title LIKE 'Cook: %' THEN 'Cook: ' || ? ELSE ? END WHERE idea_id = ?").run(changes.title, changes.title, id);
@@ -279,6 +290,7 @@ export function openDb(path = ':memory:') {
       update('ideas', id, set);
       if (!db.prepare('SELECT 1 FROM bring WHERE idea_id = ?').get(id)) {
         for (const n of found.needs || []) insert('bring', { ...pick(n, ['item', 'qty', 'category', 'each']), idea_id: id, created_by: i.created_by });
+        if (found.needs?.length) update('ideas', id, { filled: filledMark(i.title) }); // worked out for the whole group
       }
     },
     /** Offer a plan entry to everyone as a normal idea. */

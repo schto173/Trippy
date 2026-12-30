@@ -28,6 +28,7 @@ export function checkActions(raw, st, { at = {}, text = '', today = null } = {})
       else if (isDate(a.date) && weekday(a.date) !== wd) { const up = addDays(a.date, (wd - weekday(a.date) + 7) % 7), down = addDays(up, -7); a.date = daysBetween(down, a.date) < daysBetween(a.date, up) && down >= (today || up) ? down : up; } // off by a day or two: the nearest
     }
     const many = whoAre(a.who, st.people, st.me?.id), time = { from: isTime(a.from) ? a.from : null, to: isTime(a.from) && isTime(a.to) && a.to > a.from ? a.to : null };
+    const heads = Number(a.people) >= 1 ? { people: Math.min(50, Math.trunc(Number(a.people))) } : {};
     const e = st.events.find(x => x.id === a.event_id), m = st.meals.find(x => x.id === a.meal_id), i = itemOf(a.item_id), unsure = many.unsure.length ? { unsure: many.unsure } : {};
     switch (a.type) {
       case 'add_items': {
@@ -49,8 +50,11 @@ export function checkActions(raw, st, { at = {}, text = '', today = null } = {})
         if (Object.keys(n).length) out.push({ type: 'edit_event', event_id: e.id, ...n }); break;
       }
       case 'delete_event': if (e) out.push({ type: a.type, event_id: e.id, ...(e.repeat && isDate(a.date) && occurrences(e, a.date, a.date).includes(a.date) && { date: a.date }) }); break;
-      case 'add_meal': { const c = one(a.cook); out.push(!s(a.title, 80) ? { type: 'new_meal', date: day(a), slot: a.slot === 'lunch' ? 'lunch' : 'dinner' } : { type: a.type, title: cap(s(a.title, 80)), date: day(a), slot: a.slot === 'lunch' ? 'lunch' : 'dinner', ...('who' in c && { cook: c.who }), ...(c.unsure && { unsure: c.unsure }), ...(a.ingredients === true && { ingredients: true }) }); break; }
-      case 'edit_meal': { const c = one(a.cook), n = { ...(s(a.title, 80) && { title: s(a.title, 80) }), ...(isDate(a.date) && { date: a.date }), ...(['lunch', 'dinner'].includes(a.slot) && { slot: a.slot }), ...('who' in c && { cook: c.who }), ...(c.unsure && { unsure: c.unsure }) }; if (m && Object.keys(n).length) out.push({ type: a.type, meal_id: m.id, ...n }); break; }
+      case 'add_meal': { const c = one(a.cook); out.push(!s(a.title, 80) ? { type: 'new_meal', date: day(a), slot: a.slot === 'lunch' ? 'lunch' : 'dinner' } : { type: a.type, title: cap(s(a.title, 80)), date: day(a), slot: a.slot === 'lunch' ? 'lunch' : 'dinner', ...('who' in c && { cook: c.who }), ...(c.unsure && { unsure: c.unsure }), ...(a.ingredients === true && { ingredients: true }), ...heads }); break; }
+      case 'edit_meal': { const c = one(a.cook), n = { ...(s(a.title, 80) && { title: s(a.title, 80) }), ...(isDate(a.date) && { date: a.date }), ...(['lunch', 'dinner'].includes(a.slot) && { slot: a.slot }), ...('who' in c && { cook: c.who }), ...(c.unsure && { unsure: c.unsure }), ...heads };
+        const add = (Array.isArray(a.add) ? a.add : []).map(x => (typeof x === 'string' ? { item: cap(s(x, 80)), qty: '' } : { item: cap(s(x?.item, 80)), qty: s(x?.qty, 40) })).filter(x => x.item).slice(0, 20);
+        if (add.length) n.add = add;
+        if (m && Object.keys(n).length) out.push({ type: a.type, meal_id: m.id, ...n }); break; }
       case 'delete_meal': if (m) out.push({ type: a.type, meal_id: m.id }); break;
       case 'add_trip': if (s(a.name, 60)) out.push({ type: a.type, name: cap(s(a.name, 60)), from: isDate(a.date) ? a.date : null, to: isDate(a.date) && isDate(a.end) && a.end >= a.date ? a.end : null }); break;
       case 'trip': if (st.trips.some(t => t.id === String(a.trip_id)) && (a.about === 'money' || saidIt(a.said, text))) out.push({ type: a.type, trip_id: String(a.trip_id) }); break;
@@ -85,7 +89,7 @@ Actions:
 - add_list {name, kind: shop|todo, private?: true}
 - add_event {title, date, end?: last day, from?: "HH:MM", to?, who: [persons, empty = everyone], place?, repeat?: week|2weeks|month|year, private?: true if only the user may see it}
 - edit_event {event_id, title?, date?, from?, to?, who?, place?, repeat?}; delete_event {event_id, date?: only this one time of a repeating one}
-- add_meal {title, date, slot: dinner, or lunch only if lunch or midday was said, cook?: person, ingredients?: true if the ingredients should be bought too}; edit_meal {meal_id, title?, date?, slot?, cook?}; delete_meal {meal_id}
+- add_meal {title, date, slot: dinner, or lunch only if lunch or midday was said, cook?: person, ingredients?: true if the ingredients should be bought too, people?: for how many, only if said}; edit_meal {meal_id, title?, date?, slot?, cook?, people?, add?: [{item, qty?}] ingredients to add to that meal ("put mushrooms in the lasagne")}; delete_meal {meal_id}
 - add_trip {name, date?: first day, end?: last day}
 - trip {trip_id, about: money|other, said: the exact words that show it is about the trip} hands the sentence over to the trip planner. Only for money (who paid what, costs, debts: about "money"), or when the trip itself, its ideas, votes, plan or packing is mentioned in words ("add it to the trip ideas": said "trip ideas"). Being on a trip now is no reason. Take the trip named, else the one they are on now, else the next one.
 - read {what: day|week|list|meals|todos, date?, list_id?} for questions about what is planned or on a list

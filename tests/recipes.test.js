@@ -22,3 +22,13 @@ test('a recipe page gives its real ingredients to the AI', async () => {
   const p = await fetchPage('https://x.example/r');
   assert.match(p.text, /^Recipe: Flammkuchen\. Serves: 4\. Ingredients: 200 g Mehl; 100 g Speck\. Steps: Teig kneten\. Backen\./);
 });
+
+test('the same food under a slightly other name is one line', async () => {
+  const { foodKey, mergeNeeds } = await import('../public/recipes.js');
+  for (const [a, b] of [['Onion', 'onions'], ['Tomatoes', 'Tomato'], ['Zwiebeln', 'Zwiebel'], ['Tomaten', 'Tomate'], ['Cream (30%)', 'cream']]) assert.equal(foodKey(a), foodKey(b));
+  const rows = [{ item: 'Onion', qty: '2', auto: true, have: true }, { item: 'Wine', qty: '' }, { item: 'Mince', qty: '500 g', auto: true }];
+  const more = mergeNeeds(rows, [{ item: 'Onions', qty: '4' }, { item: 'Mince', qty: '1 kg' }, { item: 'Cream', qty: '200 ml' }]);
+  assert.deepEqual(more.map(n => [n.item, n.qty]), [['Onion', '4'], ['Wine', ''], ['Mince', '1 kg'], ['Cream', '200 ml']]);
+  assert.equal(more[0].have, true);
+  assert.deepEqual(mergeNeeds(rows, [{ item: 'Rice', qty: '300 g' }], true).map(n => n.item), ['Wine', 'Rice']); // another dish: typed by hand stays
+});

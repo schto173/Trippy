@@ -153,7 +153,7 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
   api.post('/ai/ingredients', wrap(async req => {
     const dish = String(req.body?.dish || '').trim().slice(0, 80); if (!dish) throw new Error('What do you want to cook?');
     gate.pass(req.me.id);
-    return { needs: (await ai.dishIngredients({ dish, people: Math.max(1, Math.min(20, Number(req.body.people) || 2)), language: /^[a-z]{2}$/.test(req.body?.lang || '') ? req.body.lang : 'en' })) };
+    return { needs: (await ai.dishIngredients({ dish, people: Math.max(1, Math.min(50, Number(req.body.people) || 2)), language: /^[a-z]{2}$/.test(req.body?.lang || '') ? req.body.lang : 'en', listed: (Array.isArray(req.body?.listed) ? req.body.listed : []).map(x => String(x).slice(0, 80)).filter(Boolean).slice(0, 40) })) };
   }));
   api.post('/ai/warm', wrap(async () => { await voice?.warm(); }));
   api.post('/ai/speak', async (req, res) => {

@@ -4,7 +4,7 @@ import { groupIds, splitGroups, personalList, itemKey } from './group.js';
 import { icon } from './icons.js';
 import { isCoords, placeOf, navName, isMapsLink, autoMapsUrl, mapsLinkOf, goUrl, parkingUrl, navUrl, mapUrl as gmaps } from './places.js';
 import { dayStops, dayRoute, homes, numbers, inOrder, townOf } from './day.js';
-import { dishName, chefkochSearch, siteOf } from './recipes.js';
+import { dishName, chefkochSearch, siteOf, filledMark } from './recipes.js';
 import { isFood, planKind, slotsOf } from './kinds.js';
 import { isBuy, balances, settle, euro, toCents } from './costs.js';
 import { setupSpeech, speak as talk, hush, listen, canListen } from './speech.js';
@@ -753,8 +753,12 @@ function needsBlock(i) {
 function needsSheet(ideaId) {
   const i = S.ideas.find(x => x.id === ideaId);
   const needs = S.bring.filter(b => b.idea_id === ideaId);
+  const people = i.people || S.trip?.group_size || S.members.length;
+  const renamed = !!i.filled && i.filled.split('|')[0] !== filledMark(i.title).split('|')[0];
+  const stale = !!i.filled && i.filled !== filledMark(i.title, i.people);
   sheet(`
     <h2>${esc(i.title)}: ${i.kind === 'food' ? 'ingredients' : 'what we need'}</h2>
+    ${i.kind === 'food' ? `<label for="n-people">For how many people</label><input id="n-people" type="number" inputmode="numeric" min="1" max="50" value="${esc(people)}">` : ''}
     <div class="card" style="padding:0.25rem 0.9rem">
       ${needs.length ? needs.map(b => `<div class="need-edit">
         <div class="need-row"><input class="grow" data-edit="${b.id}" data-f="item" value="${esc(b.item)}" aria-label="Item"><input class="qty" data-edit="${b.id}" data-f="qty" value="${esc(b.qty)}" placeholder="Amount" aria-label="How much ${esc(b.item)}"><button class="icon-only" data-s-del="${b.id}" aria-label="Remove ${esc(b.item)}">${icon('trash')}</button></div>
@@ -768,7 +772,7 @@ function needsSheet(ideaId) {
     <div class="row"><input id="n-text" placeholder="e.g. sledges, warm gloves, thermos"><button class="mic" id="n-mic" style="background:var(--tint)" aria-label="Start talking">${icon('mic')}</button></div>
     <label class="check-row"><input type="checkbox" id="n-mine"> ${paired() ? 'We' : 'I'} bring these from home</label>
     <div class="actions">
-      ${S.ai ? `<button class="btn light" id="n-ai">${icon('sparkle')} Suggest</button>` : ''}
+      ${S.ai && (!needs.length || stale) ? `<button class="btn light" id="n-ai">${icon('sparkle')} ${!needs.length ? 'Suggest' : renamed ? 'Update for the new name' : `Update for ${people} people`}</button>` : ''}
       <button class="btn ember" id="n-add">${icon('add')} Add</button>
     </div>
   `, el => {
@@ -798,9 +802,24 @@ function needsSheet(ideaId) {
     };
     $('#n-ai', el)?.addEventListener('click', e => busy(e.currentTarget, 'Thinking…', async () => {
       const r = await api('POST', `/api/ai/needs/${ideaId}`);
-      if (!r.needs.length) return toast('Nothing to add, the list looks complete');
-      previewBring(r.needs.map(n => ({ ...n, idea_id: ideaId, assignee_id: null })), `Suggested for ${i.title}`, () => needsSheet(ideaId));
+      const done = () => api('PATCH', `/api/ideas/${ideaId}`, { filled: true });
+      const add = r.needs.map(n => ({ ...n, idea_id: ideaId, assignee_id: null }));
+      if (!needs.length) {
+        if (!add.length) return toast('Nothing to add');
+        return previewBring(add, `Suggested for ${i.title}`, async () => { await done(); await reopen(); });
+      }
+      // an update: new amounts on the same lines, only what is missing is added
+      for (const c of r.change || []) await api('PATCH', `/api/bring/${c.id}`, { qty: c.qty });
+      if (add.length) await api('POST', '/api/bring', { items: add });
+      const gone = renamed ? needs.filter(b => r.gone?.includes(b.id) && b.assignee_id == null && !b.done) : [];
+      if (gone.length && await ask(`Not part of ${i.title}: ${gone.map(b => b.item).join(', ')}. Remove?`, 'Remove', 'Keep')) {
+        for (const b of gone) await api('DELETE', `/api/bring/${b.id}`);
+      }
+      await done();
+      toast('Updated');
+      await reopen();
     }));
+    $('#n-people', el)?.addEventListener('change', async e => { await api('PATCH', `/api/ideas/${ideaId}`, { people: e.target.value }).catch(x => toast(x.message, true)); await reopen(); });
   });
 }
 
@@ -1815,6 +1834,9 @@ function readIdeaForm(el, draft) {
     parking: $('#f-parking', el).value.trim(),
     source_url: draft.source_url || '',
     needs: draft.id ? undefined : draft.needs,
+    // the whole group is the normal case and stays empty, so it follows the group
+    people: draft.people || Number($('#f-people', el).value) !== Number(S.trip?.group_size || S.members.length) ? $('#f-people', el).value : null,
+    filled: draft.newNeeds ? true : undefined,
   };
 }
 async function saveIdea(body, draft) {
@@ -1849,6 +1871,7 @@ const ideaFields = draft => `
     </div>
     <div class="label" id="l-slots">Good for</div>
     <div class="chips wrap" id="f-slots" role="group" aria-labelledby="l-slots">${SLOTS.map(sl => { const on = slotsOf(draft).includes(sl.id); return `<button type="button" class="chip ${on ? 'on' : ''}" data-slotpick="${sl.id}" aria-pressed="${on}">${icon(sl.icon)}${sl.label}</button>`; }).join('')}</div>
+    <div class="isfood"><label for="f-people">For how many people</label><input id="f-people" type="number" inputmode="numeric" min="1" max="50" value="${esc(draft.people || S.trip?.group_size || S.members.length)}"></div>
     <label for="f-desc">Description</label><textarea id="f-desc" rows="2">${esc(draft.description)}</textarea>
     <div class="nofood"><label for="f-place">Place (name as on Google Maps)</label><input id="f-place" value="${esc(isCoords(draft.place) ? draft.title : draft.place)}" placeholder="Restaurant Adler, Hinterzarten"></div>
     ${fold('f-more', 'list', draft.kind === 'food' ? 'Recipe, time, cost' : 'Details, time, cost', `
@@ -1882,7 +1905,7 @@ function ideaForm(draft, { title = 'New idea', saveLabel = 'Post idea' } = {}) {
       <div class="row" style="margin-top:0.4rem"><input id="f-need" placeholder="add item, e.g. sledges" aria-label="Add item"><button class="btn light" id="f-need-add" aria-label="Add item">${icon('add')}</button></div>`)}
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="f-save">${saveLabel}</button></div>
   `, (el, close) => {
-    const kindSync = () => el.querySelectorAll('.nofood').forEach(x => { x.style.display = $('#f-kind', el).value === 'food' || x.hidden ? 'none' : ''; });
+    const kindSync = () => el.querySelectorAll('.nofood').forEach(x => { x.style.display = $('#f-kind', el).value === 'food' || x.hidden ? 'none' : ''; }); el.querySelectorAll('.isfood').forEach(x => { x.style.display = $('#f-kind', el).value === 'food' ? '' : 'none'; });
     $('#f-kind', el).addEventListener('change', kindSync); kindSync();
     el.querySelectorAll('[data-slotpick]').forEach(b => b.onclick = () => {
       const on = b.classList.toggle('on'); b.setAttribute('aria-pressed', on);

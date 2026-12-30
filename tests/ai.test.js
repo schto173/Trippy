@@ -89,7 +89,7 @@ test('suggestNeeds skips items already listed for the idea', async () => {
   const restore = mockGlm({ needs: [{ item: 'Sledges' }, { item: 'Thermos' }] });
   try {
     const n = await suggestNeeds({ idea: { kind: 'activity', title: 'Sledging' }, existing: [{ item: 'sledges' }] });
-    assert.deepEqual(n.map(x => x.item), ['Thermos']);
+    assert.deepEqual(n.needs.map(x => x.item), ['Thermos']);
   } finally { restore(); }
 });
 
@@ -185,7 +185,7 @@ test('obvious things never end up on the list', async () => {
   const restore = mockGlm({ needs: [...items.map(item => ({ item, category: 'gear' })), { item: 'Blanket', category: 'dogs' }] });
   try {
     const got = await suggestNeeds({ idea: { kind: 'activity', title: 'Walk' } });
-    assert.deepEqual(got.map(n => n.item), ['Sledges', 'Kidney beans', 'Salad bowl', 'Glühwein']);
+    assert.deepEqual(got.needs.map(n => n.item), ['Sledges', 'Kidney beans', 'Salad bowl', 'Glühwein']);
   } finally { restore(); }
 });
 
