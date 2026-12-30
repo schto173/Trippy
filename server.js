@@ -333,8 +333,8 @@ export function createApp(db, { tripCode = process.env.TRIP_CODE || 'trip', phot
   app.post('/api/ai/command', wrap(async req => {
     const text = String(req.body?.text || '').trim();
     if (!text) throw new Error('Say something first');
-    const { tab, day, today } = req.body;
-    return ai.interpretCommand({ text, state: db.state(), me: req.me.id, tab, day, today: today || new Date().toISOString().slice(0, 10) });
+    const { tab, part, day, today } = req.body;
+    return ai.interpretCommand({ text, state: db.state(), me: req.me.id, tab, part, day, today: today || new Date().toISOString().slice(0, 10) });
   }));
   app.post('/api/ai/shopping', wrap(async req => ({ items: await ai.shoppingList({ dish: req.body?.dish, ctx: ai.tripContext(db.state()) }) })));
   app.post('/api/ai/bring', wrap(async req => ({ items: await ai.parseBring({ text: req.body.text, members: db.state().members }) })));

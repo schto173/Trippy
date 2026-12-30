@@ -2,6 +2,7 @@
 // and canned "AI" answers, so the UI can be tried without a server or GLM.
 (() => {
   const KEY = 'trip-demo-v101';
+  let whoIs = () => null; import('./names.js').then(m => { whoIs = m.whoIs; });
   const P = {
     feldberg: [47.874, 8.004], titisee: [47.896, 8.145], hinterzarten: [47.903, 8.106], triberg: [48.131, 8.231],
     freiburg: [47.999, 7.842], schluchsee: [47.818, 8.172], 'gérardmer': [48.073, 6.878], gerardmer: [48.073, 6.878],
@@ -291,7 +292,9 @@
       const slot = /breakfast|brunch/.test(t) ? 'breakfast' : /lunch/.test(t) ? 'lunch' : /dinner|supper/.test(t) ? 'dinner' : /morning/.test(t) ? 'morning' : /evening|night/.test(t) ? 'evening' : /afternoon/.test(t) ? 'afternoon' : null;
       return { date: d, slot };
     };
-    const me = 1;
+    const me = 1, paid = /^(.*?)\s*(?:paid|spent)\s+(?:for\s+(.+?)\s+)?(\d+(?:[.,]\d+)?)\s*(?:euros?|€)?(?:\s*(\d\d))?\s*(?:for|at|on)?\s*(.*)$/i.exec(text.replace(/[.!?]+$/, ''));
+    if (paid) { const by = whoIs(paid[1] || 'I', st.members, me), what = (paid[5] || paid[2] || 'Shopping').replace(/^(the|a) /i, ''); return { say: '', actions: [{ type: 'add_cost', title: what[0].toUpperCase() + what.slice(1), cents: Math.round(Number(`${paid[3].replace(',', '.')}${paid[4] ? `.${paid[4]}` : ''}`) * 100), paid_by: by, shares: st.members.map(m => m.id), ...(by == null && { unsure: [paid[1]] }) }] }; }
+    if (/who owes|costs|spent/.test(t)) return { say: '', actions: [{ type: 'read', what: 'costs' }] };
     if (/^(new idea|idea|add idea)\b/.test(t)) { const title = text.replace(/^(new idea|add idea|idea)\s*:?\s*/i, ''); return { say: `I'll add the idea “${title}”.`, actions: [{ type: 'add_idea', title, kind: /evening|dinner|fondue|eat/.test(t) ? 'food' : 'activity', confirm: true }] }; }
     if (/(what|which).*(bring|have to)/.test(t)) return { say: '', actions: [{ type: 'read', what: 'bring', confirm: false }] };
     if (/(read|top).*(idea)|which ideas/.test(t)) return { say: '', actions: [{ type: 'read', what: 'ideas', confirm: false }] };

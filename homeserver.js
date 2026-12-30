@@ -140,7 +140,7 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
   api.post('/ai/command', wrap(async req => {
     const text = String(req.body?.text || '').trim(); if (!text) throw new Error('Say something first');
     gate.pass(req.me.id);
-    const r = await interpret({ text, state: family.state(req.me), today: today(req) }); gate.result(req.me.id, r.actions.length > 0); return r;
+    const r = await interpret({ text, state: { ...family.state(req.me) }, today: today(req), at: { tab: req.body.tab, day: req.body.day, list: req.body.list } }); gate.result(req.me.id, r.actions.length > 0); return r;
   }));
   api.post('/ai/ingredients', wrap(async req => {
     const dish = String(req.body?.dish || '').trim().slice(0, 80); if (!dish) throw new Error('What do you want to cook?');

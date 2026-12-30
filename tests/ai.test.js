@@ -114,7 +114,7 @@ test('validateActions drops unknown types, bad ids and bad slots; marks confirm'
     { type: 'plan', date: '2026-12-28', slot: 'lunch', title: 'x' },
     { type: 'rm -rf', x: 1 },
   ], st);
-  assert.deepEqual(out.map(a => [a.type, a.confirm]), [['claim', false], ['vote', false], ['move', true]]);
+  assert.deepEqual(out.map(a => [a.type, a.confirm]), [['claim', false], ['vote', false], ['move', true], ['plan', true]]);
   assert.equal(out[0].bring_id, 3);
   assert.equal(out[1].value, 1);
 });

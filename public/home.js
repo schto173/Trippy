@@ -563,7 +563,7 @@ function newTrip() {
     $('#ok', el).onclick = async () => { const name = $('#t-n', el).value; if (!name.trim()) { $('#t-n', el).focus(); return toast('Where to?', true); } const w = who(); await act(() => api('POST', '/trips', { name, from: $('#t-f', el).value, to: $('#t-t', el).value, ...(w.length && { who: w }) }), 'Trip created. Tap it to start planning'); close(); };
   });
 }
-async function openTrip(id) { try { const { url } = await api('POST', `/trips/${id}/open`); if (DEMO) window.HOME_TRIP(url); else location.href = url; } catch (e) { toast(e.message, true); } }
+async function openTrip(id, say = '') { try { if (say) sessionStorage.setItem('ask-now', JSON.stringify({ text: say, at: Date.now() })); } catch { /* it can be said again there */ } try { const { url } = await api('POST', `/trips/${id}/open`); if (DEMO) window.HOME_TRIP(url); else location.href = url; } catch (e) { toast(e.message, true); } }
 
 // ---------- settings ----------
 function settings() {
@@ -660,25 +660,50 @@ function answer(a) {
   const l = S.lists.find(x => x.id === a.list_id), it = l.items.filter(i => !i.done); return it.length ? `${l.name}: ${list(it.slice(0, 20).map(i => i.text))}${it.length > 20 ? `, and ${it.length - 20} more` : ''}.` : `${l.name} is empty.`;
 }
 function describe(a) {
-  const ev = S.events.find(e => e.id === a.event_id), time = x => (x.from ? `, ${x.from}${x.to ? ` – ${x.to}` : ''}` : '');
+  const ev = S.events.find(e => e.id === a.event_id), meal = S.meals.find(m => m.id === a.meal_id), time = x => (x.from ? `, ${x.from}${x.to ? ` – ${x.to}` : ''}` : ''), of = S.lists.find(l => l.items.some(i => i.id === a.item_id)), it = of?.items.find(i => i.id === a.item_id), info = (...x) => x.filter(Boolean).join(', ');
+  const several = w => (w?.length > 1 ? list(w.map(x => person(x).name)) : ''), rep = r => r && REPEATS.find(x => x[0] === r)[1].toLowerCase();
   switch (a.type) {
-    case 'add_items': { const l = S.lists.find(x => x.id === a.list_id); return a.items.map(i => [l.icon, `${i.text}${i.qty ? ` (${i.qty})` : ''}`, `On ${l.name}${i.due ? `, ${dayName(i.due)}` : ''}${i.who ? `, ${person(i.who).name}` : ''}`]); }
-    case 'tick': { const l = S.lists.find(x => x.items.some(i => i.id === a.item_id)); return [['check', l.items.find(i => i.id === a.item_id).text, `Done on ${l.name}`]]; }
-    case 'add_event': return [['plan', a.title, `${dayName(a.date, true)}${a.end ? ` – ${fmt(a.end)}` : ''}${time(a)}${a.who.length ? `, ${list(a.who.map(x => person(x).name))}` : ''}${a.repeat ? `, ${REPEATS.find(r => r[0] === a.repeat)[1].toLowerCase()}` : ''}`]];
-    case 'move_event': return [['right', ev.title, `Move to ${dayName(a.date, true)}${time(a)}`]];
-    case 'delete_event': return [['trash', ev.title, `Delete${ev.repeat ? ' all of them' : ` it on ${dayName(ev.date)}`}`]];
-    case 'add_meal': return [['cook', a.title, `${dayName(a.date, true)}, ${a.slot}`]];
+    case 'add_items': { const l = S.lists.find(x => x.id === a.list_id); return a.items.map(i => [l.icon, `${i.text}${i.qty ? ` (${i.qty})` : ''}`, info(`On ${l.name}`, i.area, i.due && dayName(i.due), a.items.length > 1 && i.who && person(i.who).name)]); }
+    case 'tick': return [['check', it.text, `Done on ${of.name}`]];
+    case 'untick': return [['x', it.text, `Not done yet, back on ${of.name}`]];
+    case 'delete_item': return [['trash', it.text, `Delete from ${of.name}`]];
+    case 'edit_item': return [['edit', it.text, info(a.text && `Now “${a.text}”`, a.qty, a.area, a.due && dayName(a.due))]];
+    case 'clear_done': return [['trash', S.lists.find(l => l.id === a.list_id).name, 'Clear what is done']];
+    case 'add_list': return [['list', a.name, info(a.kind === 'todo' ? 'New to-do list' : 'New shopping list', a.see === 'me' && 'only you see it')]];
+    case 'add_event': return [['plan', a.title, info(`${dayName(a.date, true)}${a.end ? ` – ${fmt(a.end)}` : ''}${time(a)}`, several(a.who), rep(a.repeat), a.place, a.see === 'me' && 'only you see it')]];
+    case 'edit_event': return [['edit', ev.title, info(a.title && `Now “${a.title}”`, (a.date || a.from) && `${dayName(a.date || ev.date, true)}${time(a.from ? a : ev)}`, several(a.who), rep(a.repeat), a.place)]];
+    case 'delete_event': return [['trash', ev.title, a.date ? `Only on ${fmt(a.date)}` : `Delete${ev.repeat ? ' all of them' : ` it on ${dayName(ev.date)}`}`]];
+    case 'add_meal': return [['cook', a.title, info(dayName(a.date, true), a.slot, a.ingredients && 'ingredients on the groceries')]];
+    case 'edit_meal': return [['cook', meal.title, info(a.title && `Now “${a.title}”`, a.date && dayName(a.date, true), a.slot)]];
+    case 'delete_meal': return [['trash', meal.title, `Remove it on ${dayName(meal.date)}`]];
+    case 'add_trip': return [['travel', a.name, info('New trip', a.from && `${fmt(a.from)}${a.to ? ` – ${fmt(a.to)}` : ''}`)]];
   }
   return [];
 }
+/** The person in a change, to correct before accepting. -> { label, get, set } */
+const whoIn = a => {
+  if ((a.type === 'add_event' || a.type === 'edit_event') && a.who && a.who.length < 2 && (a.who.length || a.unsure)) return { label: 'For', none: 'Everyone', get: () => a.who[0], set: v => { a.who = v ? [v] : []; } };
+  if (a.type === 'add_items' && a.items.length === 1 && (a.items[0].who || a.unsure)) return { label: 'Who', none: 'Anyone', get: () => a.items[0].who, set: v => { a.items[0].who = v; } };
+  if (a.type === 'edit_item' && 'who' in a) return { label: 'Who', none: 'Anyone', get: () => a.who, set: v => { a.who = v; } };
+  if (/_meal$/.test(a.type) && 'cook' in a) return { label: 'Cooks', none: 'Not decided', get: () => a.cook, set: v => { a.cook = v; } };
+  return null;
+};
 async function run(a) {
-  switch (a.type) {
+  const { type, unsure, event_id, item_id, meal_id, ...b } = a;
+  switch (type) {
     case 'add_items': return api('POST', `/lists/${a.list_id}/items`, { items: a.items });
-    case 'tick': return api('PATCH', `/items/${a.item_id}`, { done: true });
-    case 'add_event': return api('POST', '/events', a);
-    case 'move_event': return api('PATCH', `/events/${a.event_id}`, { date: a.date, end: null, ...(a.from && { from: a.from, to: a.to }) });
-    case 'delete_event': return api('DELETE', `/events/${a.event_id}`);
-    case 'add_meal': return api('POST', '/meals', a);
+    case 'tick': case 'untick': return api('PATCH', `/items/${item_id}`, { done: type === 'tick' });
+    case 'edit_item': return api('PATCH', `/items/${item_id}`, b);
+    case 'delete_item': return api('DELETE', `/items/${item_id}`);
+    case 'clear_done': return api('POST', `/lists/${a.list_id}/clear`);
+    case 'add_list': return api('POST', '/lists', { name: a.name, type: a.kind, see: a.see });
+    case 'add_event': return api('POST', '/events', b);
+    case 'edit_event': return api('PATCH', `/events/${event_id}`, b);
+    case 'delete_event': return a.date ? api('POST', `/events/${event_id}/skip`, { date: a.date }) : api('DELETE', `/events/${event_id}`);
+    case 'add_meal': return api('POST', '/meals', { ...b, needs: a.ingredients ? (await api('POST', '/ai/ingredients', { dish: a.title, people: S.people.length, lang: (navigator.language || 'en').slice(0, 2) })).needs : [] });
+    case 'edit_meal': return api('PATCH', `/meals/${meal_id}`, b);
+    case 'delete_meal': return api('DELETE', `/meals/${meal_id}`);
+    case 'add_trip': return api('POST', '/trips', b);
   }
 }
 /** The + of the whole app: pick what it is, or just say or type it, see what was understood, accept. */
@@ -694,22 +719,25 @@ function ask(given = '') {
       if (rec) return rec.stop();
       turn++; out.innerHTML = ''; if (!isEasy()) kinds.hidden = true; form.hidden = true; input.value = '';
       if (!canListen() || micBlocked) return type('Type what you want to add or change');
-      mic.classList.add('live'); state.textContent = 'Listening…';
+      mic.classList.add('live'); state.innerHTML = 'Listening…<br><button type="button" class="linkbtn">Type instead</button>';
+      $('button', state).onclick = () => { turn++; rec?.cancel(); rec = null; mic.classList.remove('live'); type(''); };
       rec = listen({ once: true, onText: t => show(t), onLevel: v => mic.style.setProperty('--lv', v), onWait: () => { mic.classList.remove('live'); state.innerHTML = '<span class="spinner"></span>'; },
         onEnd: ({ text, error }) => { rec = null; mic.classList.remove('live'); if (!el.isConnected) return; if (text) return handle(text); if (error === 'blocked') { micBlocked = true; return type('Microphone is blocked. Type it instead'); } if (error === 'none') state.textContent = 'I didn’t hear anything. Tap to try again'; else type('The microphone didn’t work. Tap it again, or type'); } });
     };
     const handle = async text => {
       const mine = ++turn; kinds.hidden = true; show(text); out.innerHTML = ''; state.innerHTML = '<span class="spinner"></span>'; let r;
-      try { r = S.ai ? await api('POST', '/ai/command', { text, today: todayIso() }) : { actions: [], no: 'This needs AI on the server.' }; } catch (e) { r = { actions: [], no: e.message }; }
+      try { r = S.ai ? await api('POST', '/ai/command', { text, today: todayIso(), tab: ui.tab, day: ui.tab === 'calendar' ? ui.day : null, list: ui.tab === 'lists' ? ui.list : null }) : { actions: [], no: 'This needs AI on the server.' }; } catch (e) { r = { actions: [], no: e.message }; }
       if (mine !== turn || !el.isConnected) return;
       state.textContent = '';
+      const trip = r.actions.find(a => a.type === 'trip'); if (trip) { state.innerHTML = `<span class="spinner"></span> Opening ${esc(S.trips.find(t => t.id === trip.trip_id).name)}…`; await openTrip(trip.trip_id, text); if (DEMO) close(); return; }
       const read = r.actions.find(a => a.type === 'read'), jump = r.actions.find(a => a.type === 'show'), changes = r.actions.filter(a => !['read', 'show'].includes(a.type));
       if (read) { const t = answer(read); out.innerHTML = `<p class="say">${esc(t)}</p>`; return speak(t); }
       if (jump && !changes.length) { close(); return go(jump.tab, { ...(jump.list_id && { list: jump.list_id }), ...(jump.date && { day: jump.date, month: monthStart(jump.date), week: monday(jump.date) }) }); }
       if (!changes.length) { out.innerHTML = `<p class="say">${esc(r.no || 'I didn’t understand that. Could you say it a bit differently?')}</p>`; if (isEasy()) speak(r.no); return; }
-      out.innerHTML = `<ul class="changes">${changes.flatMap(describe).map(([ic, a, b]) => `<li>${icon(ic)}<span><b>${esc(a)}</b><small>${esc(b)}</small></span></li>`).join('')}</ul><button class="btn ember block accept" id="ok">${icon('check')} Accept</button>`;
-      if (isEasy()) speak(`${list(changes.flatMap(describe).map(([, a, b]) => `${a}, ${b}`))}. Accept?`);
-      $('#ok', out).onclick = async e => { e.currentTarget.disabled = true; hush(); let n = 0; for (const a of changes) await run(a).then(() => { n++; }, x => toast(x.message, true)); await refresh({ force: true }); if (n === changes.length) { close(); toast('Done'); } else state.textContent = `${n} of ${changes.length} done`; };
+      out.innerHTML = `<ul class="changes">${changes.map((c, k) => describe(c).map(([ic, a, b], n, all) => { const w = n === all.length - 1 && whoIn(c); return `<li>${icon(ic)}<span class="grow"><b>${esc(a)}</b><small>${esc(b)}</small>${n === 0 && c.unsure ? `<small class="unsure">I don’t know “${esc(c.unsure.join('”, “'))}”</small>` : ''}${w ? `<label class="whosel">${w.label} <select data-who="${k}">${opts([['', w.none], ...S.people.map(p => [p.id, `${p.emoji} ${p.name}`])], w.get())}</select></label>` : ''}</span></li>`; }).join('')).join('')}</ul><button class="btn ember block accept" id="ok">${icon('check')} Accept</button>`;
+      if (isEasy()) speak(`${list(changes.flatMap(c => { const w = whoIn(c); return describe(c).map(([, a, b]) => `${a}, ${b}${w ? `, ${w.label} ${person(w.get())?.name || w.none}` : ''}`); }))}. Accept?`);
+      $$('[data-who]', out).forEach(x => x.onchange = () => whoIn(changes[x.dataset.who]).set(x.value || null));
+      $('#ok', out).onclick = async e => { e.currentTarget.disabled = true; if (changes.some(a => a.ingredients)) state.innerHTML = '<span class="spinner"></span> Finding the ingredients…'; hush(); let n = 0; for (const a of changes) await run(a).then(() => { n++; }, x => toast(x.message, true)); await refresh({ force: true }); if (n === changes.length) { close(); toast('Done'); } else state.textContent = `${n} of ${changes.length} done`; };
     };
     mic.onclick = start; input.oninput = () => { send.hidden = false; }; input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); } }; form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); };
     if (S.voice?.hear) api('POST', '/ai/warm').catch(() => {});

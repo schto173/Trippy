@@ -41,6 +41,7 @@ try { const old = JSON.parse(ls.get(KEEP)); store = new Store(); for (const [k, 
 window.HOME_KEY = ls.get('home-demo-key');
 /** Stands in for the AI: a few patterns, then the same gate as on the server. */
 function pretend(text, st) {
+  if (/\b(paid|owes?|costs?|euros?|€)\b/i.test(text) && st.trips[0]) return [{ type: 'trip', trip_id: st.trips[0].id }];
   const s = text.toLowerCase().replace(/[.!?]+$/, ''), cap = x => x.trim().replace(/^./, c => c.toUpperCase()), days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const wd = days.findIndex(x => s.includes(x)), date = /tomorrow/.test(s) ? d(1) : wd >= 0 ? d(((wd - t.getDay() + 7) % 7) || 7) : d(0), tm = /\b(?:at )?(\d{1,2})(?::(\d\d))?\s*(am|pm)?\b/.exec(s.replace(/\d+ (l|kg|g)\b/g, '')), hour = tm && Number(tm[1]) % 24;
   const from = tm && (tm[3] || /\bat \d/.test(s) || tm[2]) ? `${pad(tm[3] === 'pm' && hour < 12 ? hour + 12 : !tm[3] && hour < 8 ? hour + 12 : hour)}:${tm[2] || '00'}` : null;

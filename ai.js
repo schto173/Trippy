@@ -1,4 +1,6 @@
-import { isBuy, toCents } from './public/costs.js';
+import { euro, isBuy, settle, toCents } from './public/costs.js';
+import { splitGroups } from './public/group.js';
+import { whoAre, whoIs } from './public/names.js';
 import { IDEA_KINDS, KIND_HELP, SLOT_HELP, cleanSlots, planKind, slotsOf } from './public/kinds.js';
 import { komootRoute } from './public/komoot.js';
 import { isCoords, placeOf, isMapsLink } from './public/places.js';
@@ -439,20 +441,22 @@ export const ACTIONS = {
   vote: ['idea_id', 'value'], star: ['idea_id'], claim: ['bring_id'], unclaim: ['bring_id'], done: ['bring_id'],
   add_need: ['idea_id', 'item'], add_bring: ['item'], plan: ['date', 'slot'], move: ['schedule_id'],
   remove: ['schedule_id'], add_idea: ['title'], read: ['what'], navigate: [], show: ['tab'],
+  undone: ['bring_id'], edit_bring: ['bring_id'], remove_bring: ['bring_id'], edit_idea: ['idea_id'], archive_idea: ['idea_id'], rename: ['schedule_id', 'title'],
+  add_cost: ['amount'], edit_cost: ['cost_id'], remove_cost: ['cost_id'], paid_back: [],
 };
 const SAFE = new Set(['vote', 'star', 'claim', 'unclaim', 'done', 'add_need', 'add_bring', 'read', 'navigate', 'show']);
 
 /** Keep only well-formed actions that point at things that exist. Marks which need a yes from the user. */
-export function validateActions(actions, { ideas = [], schedule = [], bring = [], days = [] }) {
+export function validateActions(actions, { ideas = [], schedule = [], bring = [], days = [], members = [], expenses = [], me = null }) {
   const has = (list, id) => list.some(x => x.id === Number(id));
   const out = [];
   const idNum = v => (v == null || v === '' ? v : Number(String(v).replace(/[^\d]/g, '')) || null);
-  for (let a of Array.isArray(actions) ? actions.slice(0, 5) : []) {
+  for (let a of Array.isArray(actions) ? actions.slice(0, 10) : []) {
     if (a && typeof a === 'object' && (a.params || a.args)) a = { type: a.type || a.action, ...(a.params || a.args) }; // nested form
     if (a && !a.type && a.action) a = { ...a, type: a.action };
     const [key, inner] = (a && !a.type && Object.entries(a)[0]) || []; // {"move": {...}}
     if (ACTIONS[key] && inner && typeof inner === 'object') a = { ...inner, type: key };
-    if (a) for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (k in a) a = { ...a, [k]: idNum(a[k]) };
+    if (a) for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id', 'cost_id']) if (k in a) a = { ...a, [k]: idNum(a[k]) };
     if (!a || !ACTIONS[a.type] || !ACTIONS[a.type].every(k => a[k] !== undefined && a[k] !== null && a[k] !== '')) continue;
     if ('idea_id' in a && a.idea_id != null && !has(ideas, a.idea_id)) continue;
     if ('schedule_id' in a && a.schedule_id != null && !has(schedule, a.schedule_id)) continue;
@@ -462,11 +466,38 @@ export function validateActions(actions, { ideas = [], schedule = [], bring = []
     if (a.type === 'move' && !a.date && !a.slot) continue;
     if (a.type === 'navigate' && a.idea_id == null && a.schedule_id == null && a.stay_id == null) continue;
     const clean = { ...a };
-    for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id']) if (clean[k] != null) clean[k] = Number(clean[k]);
+    for (const k of ['idea_id', 'schedule_id', 'bring_id', 'stay_id', 'cost_id']) if (clean[k] != null) clean[k] = Number(clean[k]);
     if (clean.category && !['food', 'gear', 'dogs', 'other'].includes(clean.category)) delete clean.category;
     if (clean.type === 'vote') clean.value = Math.max(-1, Math.min(1, Math.trunc(Number(clean.value) || 0)));
     for (const k of ['item', 'title', 'description']) if (clean[k]) clean[k] = String(clean[k]).slice(0, 80);
     if (clean.type === 'plan') clean.kind = planKind(clean.kind) === 'activity' && ['meal', 'downtime'].includes(clean.kind) ? clean.kind : planKind(clean.kind);
+    if (clean.qty != null) clean.qty = String(clean.qty).slice(0, 40);
+    // people: ids if the model was sure, otherwise the name as heard; who fits is decided here
+    if (clean.mine === true && !clean.who) clean.who = me; else if (clean.who != null) { const said = clean.who; clean.who = whoIs(said, members, me); if (clean.who == null) clean.unsure = [String(said).slice(0, 30)]; }
+    if (['claim', 'add_need', 'add_bring'].includes(clean.type)) { if (clean.type === 'claim' && clean.who == null && !clean.unsure) clean.who = me; delete clean.mine; if (!['buy', 'home', 'each'].includes(clean.from)) delete clean.from; }
+    if (clean.type === 'edit_bring' && !['item', 'qty', 'who', 'from'].some(k => clean[k] != null) && !clean.unsure) continue;
+    if (clean.type === 'edit_idea' && !clean.title && !clean.description && !clean.kind) continue;
+    if (/_cost$/.test(clean.type)) {
+      const old = clean.cost_id != null && expenses.find(e => e.id === clean.cost_id && e.kind === 'cost');
+      if (clean.cost_id != null && !old) continue;
+      if (clean.amount != null) { clean.cents = typeof clean.amount === 'number' ? Math.round(clean.amount * 100) : toCents(clean.amount); if (!(clean.cents > 0 && clean.cents <= 10_000_000)) continue; }
+      const said = clean.paid_by, all = members.map(m => m.id), some = whoAre(clean.for, members, me);
+      if (said != null) { clean.paid_by = whoIs(said, members, me); if (clean.paid_by == null) clean.unsure = [String(said).slice(0, 30)]; } else if (clean.type === 'add_cost') clean.paid_by = null;
+      if (some.unsure.length) clean.unsure = [...(clean.unsure || []), ...some.unsure];
+      if (clean.type === 'add_cost') { clean.shares = some.ids.length ? some.ids : all; clean.title ||= 'Shopping'; } else if (some.ids.length) clean.shares = some.ids;
+      if (clean.type === 'edit_cost' && clean.cents == null && !clean.title && said == null && !clean.shares) continue;
+      delete clean.for; delete clean.amount;
+    }
+    if (clean.type === 'paid_back') {
+      const who = k => (clean[k] == null ? null : whoIs(clean[k], members, me)), open = settle(expenses, members);
+      const unsure = ['from', 'to'].filter(k => clean[k] != null && who(k) == null).map(k => String(clean[k]).slice(0, 30));
+      let from = who('from'), to = who('to');
+      const fits = open.filter(p => (from == null || p.from.includes(from)) && (to == null || p.to.includes(to)));
+      if (fits.length === 1) { from ??= fits[0].from.includes(me) ? me : fits[0].from[0]; to ??= fits[0].to.includes(me) ? me : fits[0].to[0]; }
+      const cents = clean.amount == null ? (fits.length === 1 ? fits[0].cents : null) : typeof clean.amount === 'number' ? Math.round(clean.amount * 100) : toCents(clean.amount);
+      if (!cents || (from != null && from === to)) continue;
+      out.push({ type: 'paid_back', from, to, cents, ...(unsure.length && { unsure }), confirm: true }); continue;
+    }
     const same = clean.type === 'add_idea' && ideas.find(i => !i.archived && i.title.toLowerCase() === String(clean.title).toLowerCase());
     if (same) { out.push({ type: 'vote', idea_id: same.id, value: 1, confirm: false }); continue; }
     clean.confirm = !SAFE.has(clean.type);
@@ -481,7 +512,7 @@ export const onePerThing = list => list.filter(a => a.type !== 'add_idea' || !li
  * Turn a spoken command into app actions. The client runs safe ones directly and asks before changing the plan.
  * Returns { say, actions }.
  */
-export async function interpretCommand({ text, state, me, tab, day, today }) {
+export async function interpretCommand({ text, state, me, tab, part, day, today }) {
   const days = [];
   const dated = state.stays.filter(s => s.start_date && s.end_date);
   if (dated.length) {
@@ -491,27 +522,33 @@ export async function interpretCommand({ text, state, me, tab, day, today }) {
       const x = new Date(d + 'T12:00Z'); x.setUTCDate(x.getUTCDate() + 1); d = x.toISOString().slice(0, 10);
     }
   }
-  const wd = d => new Date(d + 'T12:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const wd = d => new Date(d + 'T12:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }), n = id => state.members.find(m => m.id === id)?.name;
   const lines = [
     tripContext(state),
-    `Today: ${today} (${wd(today)}). The user (${state.members.find(m => m.id === me)?.name}) is on the "${tab}" screen looking at ${day || 'no day'}.`,
+    `Today: ${today} (${wd(today)}). The user (${state.members.find(m => m.id === me)?.name}) is on the "${tab === 'bring' ? `lists: ${{ home: 'things people bring', costs: 'costs' }[part] || 'shopping'}` : tab}" screen looking at ${day || 'no day'}.`,
     `Trip days: ${days.map(d => `${d} ${wd(d)}`).join('; ')}`,
-    `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}`,
+    `Members: ${state.members.map(m => `#${m.id} ${m.name}`).join(', ')}. Groups (families): ${splitGroups(state.members).groups.map(g => g.map(m => m.name).join(' & ')).join('; ') || 'none'}`,
     `Ideas: ${state.ideas.filter(i => !i.archived).map(i => `#${i.id} ${i.title} (${i.kind}, ${i.score} pts, good for ${slotsOf(i).join('/')})`).join('; ')}`,
     `Plan: ${state.schedule.map(x => `#${x.id} ${x.date} ${x.slot}: ${x.title}${x.idea_id ? ` [idea #${x.idea_id}]` : ''}`).join('; ') || 'empty'}`,
     `Bring list: ${state.bring.map(b => `#${b.id} ${b.item}${b.idea_id ? ` for idea #${b.idea_id}` : ''}${b.each ? ' (everyone brings own)' : isBuy(b) ? (b.done ? ' (shopping list, we have it)' : ' (shopping list)') : ''} -> ${b.assignee_id ? state.members.find(m => m.id === b.assignee_id)?.name : 'nobody'}${b.done ? ' (done)' : ''}`).join('; ') || 'empty'}`,
+    `Costs: ${(state.expenses || []).filter(e => e.kind === 'cost').slice(0, 40).map(e => `#${e.id} ${e.title} ${euro(e.amount)} paid by ${state.members.find(m => m.id === e.paid_by)?.name}`).join('; ') || 'none'}. Open debts: ${settle(state.expenses || [], state.members).map(p => `${p.from.map(n).join(' & ')} owe ${p.to.map(n).join(' & ')} ${euro(p.cents)}`).join('; ') || 'none'}`,
   ].join('\n');
   const think = () => glmJson(
     `You are the voice assistant of a trip planner app, used by someone with low vision. Turn the spoken command into actions.
-The command comes from speech recognition: names of places, ideas, food and people are often misheard ("Honek" = Hohneck, "racklet" = raclette). Match them by sound with the names in the context and use the correct spelling. The user may speak any language; always answer in English.
+The command comes from speech recognition: names of places, ideas, food and people are often misheard ("Honek" = Hohneck, "racklet" = raclette). Match them by sound with the names in the context and use the correct spelling. The user may speak any language; always answer in English, but write titles and items in the user's own words, not translated.
 Actions (JSON objects with "type"):
 - vote {idea_id, value: 1 like | -1 dislike | 0 clear}; star {idea_id} (the user's must-do)
-- claim {bring_id} (user brings it from home); unclaim {bring_id}; done {bring_id} (packed / bought / we have it)
-- add_need {idea_id, item, mine: true if the user brings it}; add_bring {item, mine: true if the user brings it from home, category: food|gear|dogs|other} (without mine, food goes on the shared shopping list)
+- claim {bring_id, who?: member who brings it from home, left out = the user}; unclaim {bring_id}; done {bring_id} (packed / bought / we have it); undone {bring_id} (not there after all)
+- add_need {idea_id, item, qty?, who?: member who brings it from home}; add_bring {item, qty?, who?, from?: buy|home|each (each = every person brings their own), category: food|gear|dogs|other} (without who, food goes on the shared shopping list)
+- edit_bring {bring_id, item?, qty?, who?, from?}; remove_bring {bring_id}
+- add_cost {title, amount: number in euros, paid_by: member, for?: [members], only if not for everybody} (somebody paid something: "Tom paid 43 euros 20 at Rewe", "I got the ski passes, 80 for Hajni and me"); edit_cost {cost_id, amount?, title?, paid_by?, for?}; remove_cost {cost_id}
+- paid_back {from: member, to: member, amount?} (somebody gave somebody money back; leave amount out if it was everything)
 - plan {date, slot: breakfast|morning|lunch|afternoon|dinner|evening, idea_id or null, title, kind: activity|meal|downtime} (breakfast, lunch, dinner are meals; if the user names no time, use a free part of the day the idea is good for)
-- move {schedule_id, date?, slot?}; remove {schedule_id}
-- add_idea {title, description, kind: activity|culture|home|restaurant|food} (${KIND_HELP})
-- read {what: day|next|ideas|bring, date?}; navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, date?}
+- move {schedule_id, date?, slot?}; rename {schedule_id, title}; remove {schedule_id}
+- add_idea {title, description, kind: activity|culture|home|restaurant|food} (${KIND_HELP}); edit_idea {idea_id, title?, description?, kind?}; archive_idea {idea_id} (put it away)
+- read {what: day|next|ideas|bring|shopping|costs, date?} (costs = what was spent and who owes whom); navigate {schedule_id or idea_id}; show {tab: ideas|plan|bring|map|today, part?: buy|home|costs, date?}
+A member is given as the id from Members. Names are misheard very often ("High Knee" = Hajni, "Balasch" or "Balance" = Balázs): take the member that sounds closest. Only if nobody comes close, give the name as it was heard, never guess. A missing or unknown person is never a reason to ask back or to return no action: return the action anyway (paid_by: "Jonas"), the app lets the user pick the person. "I", "me" and "we" is the user. If it is not said who paid, leave paid_by out.
+Several things in one sentence are several actions. "that" or "it" is about the screen the user is on.
 Use ids from the context. "I'll bring the wine" = claim if it is on the list, else add_bring with mine true.
 "say" stays empty when there are actions: the app shows them itself. If it is a question about the trip, answer it in "say" in one or two short sentences.
 Never add an idea or bring item that is already there: "we could visit X" when X is an idea = vote 1 on it. Never end an answer with an offer or a question back.
@@ -523,9 +560,9 @@ Reply with JSON only, for example: {"say":"","actions":[{"type":"move","schedule
   );
   let ai = await think();
   if (!ai.off_topic && !ai.say && !ai.actions?.length) ai = await think(); // now and then it answers nothing at all
-  if (ai.off_topic === true) return { say: 'I can only help with this trip: ideas, plan, lists and places.', actions: [] };
+  if (ai.off_topic === true) return { say: 'I can only help with this trip: ideas, plan, lists, costs and places.', actions: [] };
   const raw = Array.isArray(ai.actions) ? ai.actions : [];
-  const actions = validateActions(raw, { ...state, days });
+  const actions = validateActions(raw, { ...state, days, me });
   let say = String(ai.say || '').slice(0, 300);
   if (raw.length && actions.length < raw.length) console.warn('assistant dropped actions:', JSON.stringify(raw));
   if (raw.length && !actions.length) say = "Sorry, I couldn't do that. Could you say it a bit differently?";

@@ -70,6 +70,8 @@ function setEasy(on) {
 setEasy(isEasy());
 
 // ---------- views follow the date: planning before the trip, Today first during it ----------
+/** The Ask button is on every screen, unless somebody switched it off. */
+const askOn = () => isEasy() || ls.get('voice') !== '0';
 const MODE_TABS = {
   planning: [['ideas', 'idea', 'Ideas'], ['plan', 'plan', 'Plan'], ['bring', 'list', 'Lists'], ['map', 'map', 'Map']],
   trip: [['today', 'sun', 'Today'], ['plan', 'plan', 'Plan'], ['bring', 'list', 'Lists'], ['map', 'map', 'Map'], ['ideas', 'idea', 'Ideas']],
@@ -329,8 +331,8 @@ function render() {
     ${DEMO ? '<div class="banner">Preview · sample data, simulated AI</div>' : ''}
     <main id="view"></main>
 
-    <nav class="tabbar ${easy || ls.get('voice') === '1' ? 'with-ask' : ''}" style="--n:${tabs.length}" aria-label="Sections">
-      ${tabs.map(([id, ic, l], n) => `${n === 2 && (easy || ls.get('voice') === '1') ? `<button class="ask" data-act="assistant" aria-label="Voice assistant: reads this screen and listens">${icon('mic')}<span>Ask</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
+    <nav class="tabbar ${askOn() ? 'with-ask' : ''}" style="--n:${tabs.length}" aria-label="Sections">
+      ${tabs.map(([id, ic, l], n) => `${n === 2 && askOn() ? `<button class="ask" data-act="assistant" aria-label="Voice assistant: reads this screen and listens">${icon('mic')}<span>Ask</span></button>` : ''}<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}" aria-current="${ui.tab === id ? 'page' : 'false'}">${icon(ic)}${l}</button>`).join('')}
     </nav>`;
   ({ today: renderToday, ideas: renderIdeas, plan: renderPlan, bring: renderBring, map: renderMap })[ui.tab]($('#view'));
   showDay();
@@ -2368,7 +2370,7 @@ function settingsSheet() {
     <h2>Settings</h2>
     <div class="me"><span>${m?.emoji}</span><b>${esc(m?.name)}</b>${m?.admin ? '<span class="tag">admin</span>' : ''}</div>
     <button class="switch ${isEasy() ? 'on' : ''}" id="t-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view on this phone<small>Large text, strong contrast, read aloud</small></span></button>
-    <button class="switch ${ls.get('voice') === '1' ? 'on' : ''}" id="t-voice" aria-pressed="${ls.get('voice') === '1'}"><span class="knob"></span><span>Ask button<small>Say what you want to change, check it, accept it. Always on in easy view.</small></span></button>
+    <button class="switch ${askOn() ? 'on' : ''}" id="t-voice" aria-pressed="${askOn()}"><span class="knob"></span><span>Ask button<small>Say what you want to change, check it, accept it. Always on in easy view.</small></span></button>
     <div style="height:0.9rem"></div>
     ${fold('set-trip', 'edit', 'Trip details', `
       <label for="t-name">Trip name</label><input id="t-name" value="${esc(S.trip_name)}">
@@ -2407,7 +2409,7 @@ function settingsSheet() {
     $('#t-addperson', el).onclick = adminSheet;
     $('#t-ai', el).onclick = aiSheet;
     $('#t-install', el)?.addEventListener('click', installApp);
-    $('#t-voice', el).onclick = () => { ls.get('voice') === '1' ? ls.del('voice') : ls.set('voice', '1'); settingsSheet(); };
+    $('#t-voice', el).onclick = () => { ls.set('voice', ls.get('voice') === '0' ? '1' : '0'); settingsSheet(); };
     $('#t-save', el).onclick = async () => {
       await act(() => api('PATCH', '/api/trip', { name: $('#t-name', el).value, group_size: $('#t-size', el).value, dogs: $('#t-dogs', el).value, notes: $('#t-notes', el).value }), 'Saved').catch(() => {});
     };
@@ -2552,17 +2554,27 @@ async function runAction(a) {
     case 'star': await api('POST', `/api/ideas/${a.idea_id}/star`); return;
     case 'claim':
     case 'unclaim':
+    case 'undone':
     case 'done': {
-      const b = S.bring.find(x => x.id === a.bring_id);
+      const b = S.bring.find(x => x.id === a.bring_id), off = a.type === 'unclaim' || a.type === 'undone';
       // "each person" items are ticked for yourself
-      if (b?.each) { if (iPacked(b.item) === (a.type === 'unclaim')) await tickItem(b.item); return; }
-      if (a.type === 'claim') await api('POST', `/api/bring/${a.bring_id}/claim`);
-      else if (a.type === 'done') await api('POST', `/api/bring/${a.bring_id}/have`, { on: true });
-      else await api('PATCH', `/api/bring/${a.bring_id}`, { assignee_id: null, done: false });
+      if (b?.each) { if (iPacked(b.item) === off) await tickItem(b.item); return; }
+      if (a.type === 'claim') await (a.who === S.me ? api('POST', `/api/bring/${a.bring_id}/claim`) : api('PATCH', `/api/bring/${a.bring_id}`, { assignee_id: a.who, buy: 0 }));
+      else if (a.type === 'unclaim') await api('PATCH', `/api/bring/${a.bring_id}`, { assignee_id: null, done: false });
+      else await api('POST', `/api/bring/${a.bring_id}/have`, { on: !off });
       return;
     }
-    case 'add_need': await api('POST', `/api/bring`, { item: a.item, idea_id: a.idea_id, assignee_id: a.mine ? S.me : null, category: a.category || (isFood(idea(a.idea_id)?.kind) ? 'food' : 'gear'), ...(a.mine && { buy: 0 }) }); return;
-    case 'add_bring': await api('POST', `/api/bring`, { item: a.item, assignee_id: a.mine ? S.me : null, category: a.category || 'other', ...(a.mine && { buy: 0 }) }); return;
+    case 'add_need':
+    case 'add_bring': await api('POST', '/api/bring', { item: a.item, qty: a.qty || '', idea_id: a.idea_id || null, assignee_id: a.who || null, category: a.category || (a.idea_id && isFood(idea(a.idea_id)?.kind) ? 'food' : a.idea_id ? 'gear' : 'other'), ...(a.who ? { buy: 0 } : a.from && howBody(a.from)) }); return;
+    case 'edit_bring': await api('PATCH', `/api/bring/${a.bring_id}`, { ...(a.item && { item: a.item }), ...(a.qty != null && { qty: a.qty }), ...(a.from && howBody(a.from)), ...(a.who && { assignee_id: a.who, each: false, buy: 0 }) }); return;
+    case 'remove_bring': await api('DELETE', `/api/bring/${a.bring_id}`); return;
+    case 'add_cost': await api('POST', '/api/expenses', { title: a.title, amount: a.cents, paid_by: a.paid_by, shares: a.shares, date: todayIso() }); ui.tab = 'bring'; ui.list = 'costs'; return;
+    case 'edit_cost': await api('PATCH', `/api/expenses/${a.cost_id}`, { ...(a.title && { title: a.title }), ...(a.cents && { amount: a.cents }), ...(a.paid_by && { paid_by: a.paid_by }), ...(a.shares && { shares: a.shares }) }); return;
+    case 'remove_cost': await api('DELETE', `/api/expenses/${a.cost_id}`); return;
+    case 'paid_back': await api('POST', '/api/expenses', { kind: 'payback', title: 'Paid back', amount: a.cents, paid_by: a.from, shares: [a.to], date: todayIso() }); ui.tab = 'bring'; ui.list = 'costs'; return;
+    case 'edit_idea': await api('PATCH', `/api/ideas/${a.idea_id}`, { ...(a.title && { title: a.title }), ...(a.description && { description: a.description }), ...(KIND[a.kind] && { kind: a.kind }) }); return;
+    case 'archive_idea': await api('POST', `/api/ideas/${a.idea_id}/archive`, { archived: true }); return;
+    case 'rename': await api('PATCH', `/api/schedule/${a.schedule_id}`, { title: a.title }); return;
     case 'plan': {
       const i = a.idea_id && idea(a.idea_id);
       await api('POST', '/api/schedule', { date: a.date, slot: a.slot, idea_id: a.idea_id || null, title: a.title || i?.title || 'Plan', kind: i ? planKind(i.kind) : a.kind || 'activity', participants: [] });
@@ -2573,8 +2585,8 @@ async function runAction(a) {
     case 'add_idea': await api('POST', '/api/ideas', { title: a.title, description: a.description || '', kind: a.kind || 'activity' }); return;
     case 'read': {
       if (a.what === 'day') return { say: daySpeech(a.date || ui.day) };
-      const keep = ui.tab; ui.tab = { next: 'today', ideas: 'ideas', bring: 'bring' }[a.what] || keep;
-      const t = screenSummary(); ui.tab = keep; return { say: t };
+      const keep = ui.tab, part = ui.list; ui.tab = { next: 'today', ideas: 'ideas', bring: 'bring', shopping: 'bring', costs: 'bring' }[a.what] || keep; ui.list = { bring: 'home', shopping: 'buy', costs: 'costs' }[a.what] || part;
+      const t = screenSummary(); ui.tab = keep; ui.list = part; return { say: t };
     }
     case 'navigate': {
       const x = a.schedule_id ? sch(a.schedule_id) : null;
@@ -2583,7 +2595,7 @@ async function runAction(a) {
       const p = i && goUrl(i) ? { url: goUrl(i), name: i.title } : st?.lat != null ? { lat: st.lat, lng: st.lng, q: st.address, name: st.name } : null;
       return p ? { nav: p } : { say: 'I have no place for that.' };
     }
-    case 'show': if (MODE_TABS[mode()].some(t => t[0] === a.tab)) ui.tab = a.tab; if (a.date) ui.day = a.date; return;
+    case 'show': if (MODE_TABS[mode()].some(t => t[0] === a.tab)) ui.tab = a.tab; if (a.tab === 'bring' && ['buy', 'home', 'costs'].includes(a.part)) ui.list = a.part; if (a.date) ui.day = a.date; return;
   }
 }
 
@@ -2607,11 +2619,21 @@ function describe(a) {
   switch (a.type) {
     case 'vote': return a.value > 0 ? ['up', t('ideas', a.idea_id), 'You like it'] : a.value < 0 ? ['down', t('ideas', a.idea_id), "You don't like it"] : ['x', t('ideas', a.idea_id), 'Take back your vote'];
     case 'star': return ['star', t('ideas', a.idea_id), 'Your must-do'];
-    case 'claim': return ['bring', t('bring', a.bring_id, 'item'), 'You bring it'];
+    case 'claim': return ['bring', t('bring', a.bring_id, 'item'), 'From home'];
+    case 'undone': return ['x', t('bring', a.bring_id, 'item'), 'Not there yet'];
     case 'unclaim': return ['x', t('bring', a.bring_id, 'item'), "You don't bring it any more"];
     case 'done': return ['check', t('bring', a.bring_id, 'item'), 'Tick it off'];
-    case 'add_need': return ['add', a.item, `For ${t('ideas', a.idea_id)}${a.mine ? ', you bring it' : ''}`];
-    case 'add_bring': return ['add', a.item, a.mine ? 'You bring it' : isBuy({ item: a.item, category: a.category }) ? 'On the shopping list' : 'On the bring list'];
+    case 'add_need':
+    case 'add_bring': return ['add', `${a.item}${a.qty ? ` (${a.qty})` : ''}`, [a.idea_id && `For ${t('ideas', a.idea_id)}`, a.who ? 'From home' : a.from === 'each' ? 'Each person brings their own' : (a.from ? a.from === 'buy' : isBuy({ item: a.item, category: a.category || (a.idea_id && isFood(S.ideas.find(x => x.id === a.idea_id)?.kind) ? 'food' : 'other') })) ? 'On the shopping list' : 'On the bring list'].filter(Boolean).join(' · ')];
+    case 'edit_bring': return ['edit', t('bring', a.bring_id, 'item'), [a.item && `Now “${a.item}”`, a.qty, a.from && !a.who && HOW.find(h => h[0] === a.from)[1], a.who && 'From home'].filter(Boolean).join(' · ')];
+    case 'remove_bring': return ['trash', t('bring', a.bring_id, 'item'), 'Take it off the list'];
+    case 'add_cost': return ['euro', `${a.title}: ${euro(a.cents)}`, `For ${a.shares.length === S.members.length ? 'everybody' : names(a.shares)}`];
+    case 'edit_cost': { const e = S.expenses.find(x => x.id === a.cost_id); return ['euro', e.title, [a.title && `Now “${a.title}”`, a.cents && `${euro(e.amount)} → ${euro(a.cents)}`, a.shares && `for ${names(a.shares)}`].filter(Boolean).join(' · ')]; }
+    case 'remove_cost': { const e = S.expenses.find(x => x.id === a.cost_id); return ['trash', `${e.title}: ${euro(e.amount)}`, 'Delete these costs']; }
+    case 'paid_back': return ['swap', `Paid back: ${euro(a.cents)}`, ''];
+    case 'edit_idea': return ['edit', t('ideas', a.idea_id), [a.title && `Now “${a.title}”`, a.description, KIND[a.kind]?.label].filter(Boolean).join(' · ')];
+    case 'archive_idea': return ['x', t('ideas', a.idea_id), 'Put this idea away'];
+    case 'rename': return ['edit', t('schedule', a.schedule_id), `Now “${a.title}”`];
     case 'plan': return ['plan', a.title || t('ideas', a.idea_id), when(a)];
     case 'move': { const x = S.schedule.find(y => y.id === a.schedule_id) || {}; return ['right', x.title, `Move to ${when({ date: a.date || x.date, slot: a.slot || x.slot })}`]; }
     case 'remove': { const x = S.schedule.find(y => y.id === a.schedule_id) || {}; return ['trash', x.title, `Take it off ${when(x)}`]; }
@@ -2620,8 +2642,11 @@ function describe(a) {
   return ['check', a.type, ''];
 }
 
+/** The people in a change, each can be corrected before accepting. -> [[field, label, may stay open]] */
+const peopleIn = a => ({ add_cost: [['paid_by', 'Paid by']], paid_back: [['from', 'From'], ['to', 'To']], claim: [['who', 'Brings it']] })[a.type] || (a.type === 'edit_cost' && 'paid_by' in a ? [['paid_by', 'Paid by']] : ['add_need', 'add_bring', 'edit_bring'].includes(a.type) && ('who' in a && (a.who || a.unsure)) ? [['who', 'Brings it']] : []);
+const changeRow = (a, k) => { const [ic, what, info] = describe(a); return `<li>${icon(ic)}<span class="grow"><b>${esc(what)}</b>${info ? `<small>${esc(info)}</small>` : ''}${a.unsure ? `<small class="unsure">I don’t know “${esc(a.unsure.join('”, “'))}”</small>` : ''}${peopleIn(a).map(([f, l]) => `<label class="whosel">${l} <select data-who="${k}:${f}">${a[f] == null ? '<option value="">Who?</option>' : ''}${opts(S.members.map(m => [m.id, `${m.emoji} ${m.name}`]), a[f])}</select></label>`).join('')}</span></li>`; };
 /** Talk, see what was understood, accept. Nothing is read out or explained before that. */
-function assistant() {
+function assistant(given = '') {
   if (rec) { rec.cancel(); rec = null; }
   sheet(`<h2 class="sr">Ask</h2><div class="askv">
     <button class="askmic" id="v-mic" aria-label="Talk">${icon('mic')}</button>
@@ -2640,7 +2665,8 @@ function assistant() {
       if (rec) return rec.stop();
       turn++; out.innerHTML = ''; form.hidden = true; input.value = '';
       if (!canListen() || micBlocked) return type('Type what you want to change');
-      mic.classList.add('live'); mic.setAttribute('aria-label', 'Done talking'); state.textContent = 'Listening…';
+      mic.classList.add('live'); mic.setAttribute('aria-label', 'Done talking'); state.innerHTML = 'Listening…<br><button type="button" class="linkbtn">Type instead</button>';
+      $('button', state).onclick = () => { turn++; rec?.cancel(); rec = null; mic.classList.remove('live'); type(''); };
       rec = listen({
         once: true,
         onText: t => show(t),
@@ -2661,7 +2687,7 @@ function assistant() {
       sent = text; show(text); out.innerHTML = '';
       state.innerHTML = '<span class="spinner"></span>';
       let r = localCommand(text);
-      try { if (!r) r = S.ai ? await api('POST', '/api/ai/command', { text, tab: ui.tab, day: ui.day, today: todayIso() }) : { say: 'This needs AI on the server.', actions: [] }; }
+      try { if (!r) r = S.ai ? await api('POST', '/api/ai/command', { text, tab: ui.tab, part: ui.list || 'buy', day: ui.day, today: todayIso() }) : { say: 'This needs AI on the server.', actions: [] }; }
       catch (e) { r = { say: e.message, actions: [] }; }
       if (mine !== turn || !el.isConnected) return; // talking again, or closed
       const direct = r.actions.filter(a => ['read', 'navigate', 'show'].includes(a.type)), changes = r.actions.filter(a => !direct.includes(a));
@@ -2674,9 +2700,10 @@ function assistant() {
       const rows = changes.map(describe);
       out.innerHTML = `${said.length ? `<p class="say">${esc(said.join(' '))}</p>` : ''}
         ${nav ? `<a class="btn ember navbtn" href="${esc(nav.url || navUrl(nav.lat, nav.lng, nav.q))}" target="_blank" rel="noopener">${icon('nav')} Go to ${esc(nav.name)}</a>` : ''}
-        ${rows.length ? `<ul class="changes">${rows.map(([ic, a, b]) => `<li>${icon(ic)}<span><b>${esc(a)}</b><small>${esc(b)}</small></span></li>`).join('')}</ul>
+        ${rows.length ? `<ul class="changes">${changes.map(changeRow).join('')}</ul>
         <button class="btn ember block accept" id="v-yes">${icon('check')} Accept</button>` : ''}`;
-      const yes = $('#v-yes', out);
+      const yes = $('#v-yes', out), ready = () => { if (yes) yes.disabled = changes.some(a => peopleIn(a).some(([f]) => a[f] == null)); }; ready();
+      out.querySelectorAll('[data-who]').forEach(x => x.onchange = () => { const [k, f] = x.dataset.who.split(':'); changes[k][f] = Number(x.value) || null; ready(); });
       if (yes) yes.onclick = async () => {
         if (yes.disabled) return; yes.disabled = true;
         const failed = [];
@@ -2687,14 +2714,14 @@ function assistant() {
         if (isEasy()) speak(failed.length ? failed[0] : 'Done.');
       };
       // read an answer; in easy view also what will change
-      if (said.length) speak(said.join(' ')); else if (isEasy() && rows.length) speak(`${rows.map(([, a, b]) => `${a}: ${b}`).join('. ')}. Accept?`);
+      if (said.length) speak(said.join(' ')); else if (isEasy() && rows.length) speak(`${changes.map((a, k) => `${rows[k][1]}: ${rows[k][2]}${peopleIn(a).map(([f, l]) => `, ${l} ${member(a[f])?.name || 'I don’t know who'}`).join('')}`).join('. ')}. ${yes.disabled ? 'Please choose who.' : 'Accept?'}`);
     };
     mic.onclick = start;
     input.oninput = () => { go.hidden = !input.value.trim() || input.value.trim() === sent; };
     input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); } };
     input.onfocus = () => { if (rec) { rec.cancel(); rec = null; mic.classList.remove('live'); state.textContent = ''; } };
     form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) handle(input.value.trim()); };
-    start();
+    if (given) handle(given); else start();
   });
 }
 
@@ -2893,5 +2920,12 @@ if (shared.has('text') || shared.has('url') || shared.has('title')) {
 }
 
 render();
-refresh();
+const loaded = refresh();
 useRejoinLink();
+/** Something about this trip was said in the family app: go on with it here. */
+(async () => {
+  let x = null; try { x = JSON.parse(sessionStorage.getItem('ask-now')); sessionStorage.removeItem('ask-now'); } catch { /* nothing */ }
+  if (!x?.text || Date.now() - x.at > 60000) return;
+  for (let k = 0; k < 40 && !(S?.trip?.setup_done && $('.tabbar')); k++) { await loaded; await new Promise(ok => setTimeout(ok, 150)); }
+  if (S?.trip?.setup_done) assistant(String(x.text).slice(0, 300));
+})();
