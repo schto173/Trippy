@@ -62,7 +62,7 @@ window.HOME_DEMO = async (method, path, body, key) => {
   const fixed = (to, purpose = 'in') => { door.code(to, purpose); door.codes.get(`${purpose} ${to}`).code = '123456'; };
   if (path === '/signup') r = door.finish(body); else if (path === '/open') r = { ready: true };
   else if (path === '/login/code') { const { to } = door.ask(body); door.codes.get(`in ${to}`).code = '123456'; } else if (path === '/login') r = door.enter(body);
-  else if (/^\/peek\//.test(path)) r = f.peek(...path.split('/').slice(2)); else if (/^\/join\//.test(path)) r = door.finish(body, path.split('/')[2]);
+  else if (/^\/peek\//.test(path)) r = f.peek(...path.split('/').slice(2)); else if (/^\/join\//.test(path)) r = body.ticket ? door.finish(body, path.split('/')[2]) : f.join(path.split('/')[2], { name: body.name, emoji: body.emoji });
   else {
     const me = f.me(key); if (!me) fail('Please sign in again with your link', 401);
     if (path === '/ai/command') { const a = checkActions(pretend(body.text, f.state(me)), f.state(me)); r = a.length ? { actions: a } : { actions: [], no: ONLY }; }
@@ -70,7 +70,7 @@ window.HOME_DEMO = async (method, path, body, key) => {
     else if (path.startsWith('/ai/')) r = {};
     else if (path === '/me/email') fixed(f.freeEmail(body.email), `for ${me.id}`); else if (path === '/me/email/confirm') { door.check(body.email, body.code, `for ${me.id}`); store.put('person', { ...me, email: body.email }); }
     else { r = await f.handle(me, method, path, body); if (r?.mail) r = { ...r, sent: true }; }
-    if (path === '/state') r = { ...r, ai: true, voice: {} };
+    if (path === '/state') r = { ...r, ai: true, mail: true, voice: {} };
   }
   if (method !== 'GET') save();
   return r;

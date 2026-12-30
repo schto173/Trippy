@@ -248,7 +248,10 @@ test('over the wire: sign up, invite, Outlook, trips with their own people, save
   assert.equal((await call('GET', `${H}/state`)).status, 401);
   let st = await call('GET', `${H}/state`, null, tom); assert.equal((await call('GET', `${H}/peek/invite/${st.family.invite}`)).family, 'Schmitz');
   const eva = (await login('eva@x.lu', 'Eva', { invite: st.family.invite })).key; assert.ok(eva);
-  assert.equal((await call('POST', `${H}/signup`, { name: 'X', family: 'Y' })).status, 403); assert.equal((await call('POST', `${H}/join/${st.family.invite}`, { name: 'X' })).status, 403);
+  assert.equal((await call('POST', `${H}/signup`, { name: 'X', family: 'Y' })).status, 403); 
+  // the link alone is enough too, and the person can be removed again
+  const x = await call('POST', `${H}/join/${st.family.invite}`, { name: 'X' }); assert.ok(x.key); assert.equal((await call('POST', `${H}/join/nope`, { name: 'X' })).status >= 400, true);
+  await call('DELETE', `${H}/people/${(await call('GET', `${H}/state`, null, x.key)).me.id}`, null, tom); assert.equal((await call('GET', `${H}/state`, null, x.key)).status, 401);
   // added by the admin with an email; a mail that fails says so but the person is there; changing your own address needs a code
   r = await call('POST', `${H}/people`, { name: 'Kid', email: 'kid@x.lu' }, tom); assert.equal(r.sent, true); assert.ok((await login('kid@x.lu')).key); assert.equal((await call('POST', `${H}/people`, { name: 'B', email: 'broken@x.lu' }, tom)).sent, false); assert.equal((await call('POST', `${H}/people`, { name: 'C', email: 'tom2@x.lu' }, tom)).status, 409);
   assert.equal(JSON.stringify(await call('GET', `${H}/state`, null, eva)).includes('kid@x.lu'), false);
@@ -275,4 +278,40 @@ test('over the wire: sign up, invite, Outlook, trips with their own people, save
   // restart
   app.locals.close(); srv.close(); app = make(); srv = (await import('express')).default().use(app).use(first).listen(0); await new Promise(r => srv.once('listening', r));
   const again = await call('GET', `${H}/state`, null, tom); assert.deepEqual([again.events, again.trips, again.lists], [st.events, st.trips, st.lists].map((x, i) => (i ? x : again.events))); assert.equal(again.events.length, 1);
+});
+
+test('without any mail: the admin of the trip runs the app, makes families and hands out links', async () => {
+  const fs = await import('node:fs'), os = await import('node:os'), dir = fs.mkdtempSync(`${os.tmpdir()}/own-`), db = openDb(), first = createApp(db, { tripCode: 'c' });
+  const tom = db.join('Tom', '🦊'), maria = db.join('Maria', '🐻'); db.makeAdmin(tom.id);
+  const app = createHome(openStore(`${dir}/home.db`), { tripDir: `${dir}/trips`, firstTrip: { db, app: first }, tripOptions: {} });
+  const srv = (await import('express')).default().use(app).listen(0); await new Promise(r => srv.once('listening', r));
+  const call = async (method, p, body, key) => { const r = await fetch(`http://localhost:${srv.address().port}/home/api${p}`, { method, headers: { 'content-type': 'application/json', ...(key && { 'x-key': key }) }, body: body && JSON.stringify(body) }); return { status: r.status, ...(await r.json().catch(() => ({}))) }; };
+  // only the admin of the trip, and only once
+  assert.equal((await call('POST', '/claim', { token: maria.token })).no, true); assert.equal((await call('POST', '/claim', { token: 'x' })).no, true); assert.equal((await call('POST', '/claim', {})).no, true);
+  assert.equal((await call('POST', '/claim/start', { token: maria.token, family: 'M' })).status, 403);
+  assert.equal((await call('POST', '/claim', { token: tom.token })).name, 'Tom');
+  const { key } = await call('POST', '/claim/start', { token: tom.token, family: 'Schmitz' }); assert.ok(key);
+  assert.equal((await call('POST', '/claim/start', { token: tom.token, family: 'Again' })).status, 403);
+  let st = await call('GET', '/state', null, key); assert.equal(st.me.owner, true); assert.equal(st.mail, false); assert.equal(st.families.length, 1); assert.equal(st.trips[0].id, '1');
+  // another family with its admin
+  const f = await call('POST', '/families', { name: 'Kiss', admin: 'Hajni' }, key), hajni = f.key; assert.ok(hajni);
+  st = await call('GET', '/state', null, key); assert.equal(st.families.find(x => x.id === f.id).people[0].joined, false); assert.ok(!JSON.stringify(st).includes(hajni));
+  const hs = await call('GET', '/state', null, hajni); assert.equal(hs.family.name, 'Kiss'); assert.equal(hs.me.admin, true); assert.ok(!hs.me.owner); assert.equal(hs.families, undefined);
+  assert.equal((await call('GET', '/state', null, key)).families.find(x => x.id === f.id).people[0].joined, true);
+  // she invites her own people; nothing of this is open to her for others
+  const b = await call('POST', `/join/${hs.family.invite}`, { name: 'Balázs' }); assert.ok(b.key);
+  for (const [m, p, body] of [['POST', '/families', { name: 'X', admin: 'Y' }], ['DELETE', `/families/${st.family.id}`], ['PATCH', `/families/${f.id}`, { name: 'Z' }], ['POST', `/families/${st.family.id}/people`, { name: 'Q' }], ['POST', `/families/${st.family.id}/people/${st.me.id}/link`], ['PATCH', `/families/${f.id}/people/${f.person}`, { admin: false }]]) assert.equal((await call(m, p, body, hajni)).status, 403, `${m} ${p}`);
+  // the owner changes who runs it and makes new links
+  const bid = (await call('GET', '/state', null, b.key)).me.id; assert.equal((await call('PATCH', `/families/${f.id}/people/${f.person}`, { admin: false }, key)).status, 400);
+  await call('PATCH', `/families/${f.id}/people/${bid}`, { admin: true }, key); assert.equal((await call('PATCH', `/families/${f.id}/people/${f.person}`, { admin: false }, key)).status, 200); assert.equal((await call('GET', '/state', null, b.key)).me.admin, true);
+  const fresh = await call('POST', `/families/${f.id}/people/${bid}/link`, null, key); assert.equal((await call('GET', '/state', null, b.key)).status, 401); assert.equal((await call('GET', '/state', null, fresh.key)).me.name, 'Balázs');
+  assert.equal((await call('POST', `/families/${f.id}/people/${st.me.id}/link`, null, key)).status, 404);
+  // an admin beside the owner has no power over the owner
+  const lynn = await call('POST', `/join/${st.family.invite}`, { name: 'Lynn' }), lid = (await call('GET', '/state', null, lynn.key)).me.id; await call('PATCH', `/people/${lid}`, { admin: true }, key);
+  assert.equal((await call('POST', `/people/${st.me.id}/link`, null, lynn.key)).status, 403); assert.equal((await call('DELETE', `/people/${st.me.id}`, null, lynn.key)).status, 403);
+  // deleting a family takes everything of it along, and nothing else
+  await call('POST', '/events', { title: 'Hers', date: '2027-01-05' }, fresh.key); await call('POST', '/events', { title: 'His', date: '2027-01-05' }, key);
+  assert.equal((await call('DELETE', `/families/${st.family.id}`, null, key)).status, 400); assert.equal((await call('DELETE', `/families/${f.id}`, null, key)).status, 200);
+  assert.equal((await call('GET', '/state', null, fresh.key)).status, 401); st = await call('GET', '/state', null, key); assert.equal(st.families.length, 1); assert.equal(st.events.length, 1);
+  app.locals.close(); srv.close();
 });

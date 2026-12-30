@@ -49,7 +49,7 @@ const ls = {
 };
 const DEMO = typeof window.DEMO_API === 'function';
 /** The family app, if this phone uses it. */
-const homeUrl = () => { try { return DEMO ? window.DEMO_HOME : localStorage.getItem('home-key') && '/home'; } catch { return null; } };
+const homeUrl = () => { try { return DEMO ? window.DEMO_HOME : (localStorage.getItem('home-key') || (TRIP === '1' && me()?.admin)) && '/home'; } catch { return null; } };
 const store = {
   get token() { return ls.get('token'); },
   set token(v) { v ? ls.set('token', v) : ls.del('token'); },
@@ -2372,6 +2372,7 @@ function settingsSheet() {
     <button class="switch ${isEasy() ? 'on' : ''}" id="t-easy" aria-pressed="${isEasy()}"><span class="knob"></span><span>Easy view on this phone<small>Large text, strong contrast, read aloud</small></span></button>
     <button class="switch ${askOn() ? 'on' : ''}" id="t-voice" aria-pressed="${askOn()}"><span class="knob"></span><span>Ask button<small>Say what you want to change, check it, accept it. Always on in easy view.</small></span></button>
     <div style="height:0.9rem"></div>
+    ${DEMO || TRIP !== '1' ? '' : `<a class="fold rowbtn" href="/home" style="text-decoration:none;color:inherit">${icon('home')}<span class="grow">Family app<small class="muted" style="display:block;font-weight:400">Calendar, meals and lists for every day</small></span>${icon('right')}</a>`}
     ${fold('set-trip', 'edit', 'Trip details', `
       <label for="t-name">Trip name</label><input id="t-name" value="${esc(S.trip_name)}">
       <div class="grid2">

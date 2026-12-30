@@ -122,12 +122,20 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
   const api = express.Router();
   api.use(express.json({ limit: '200kb' }));
   api.get('/open', wrap(() => ({ ready: !!mailer })));
+  // the admin of the first trip becomes the owner of the app, from their own phone and only while there is none
+  const tripAdmin = token => { const m = typeof token === 'string' && firstTrip?.db.memberByToken(token); return m && firstTrip.db.state().members.find(x => x.id === m.id)?.admin && family.unowned() ? m : null; };
+  api.post('/claim', slow('claim', 40), wrap(req => { const m = tripAdmin(req.body?.token); return m ? { name: m.name, emoji: m.emoji } : { no: true }; }));
+  api.post('/claim/start', slow('claim', 40), wrap(req => store.together(() => {
+    const m = tripAdmin(req.body?.token); if (!m) throw Object.assign(new Error('Somebody already runs this app. Ask them for a link'), { status: 403 });
+    const { key } = family.signup({ name: req.body.name || m.name, family: req.body.family, emoji: req.body.emoji || m.emoji, tz: req.body.tz, owner: true });
+    family.handle(family.me(key), 'POST', '/trips/adopt', { token: req.body.token }); return { key };
+  })));
   const needMail = () => { if (!mailer) throw Object.assign(new Error('Sign-in by email is not set up on this server yet'), { status: 503 }); };
   api.post('/login/code', slow('code', 30), wrap(async req => { needMail(); const { to, code } = door.ask(req.body); if (code) await mailer('code', to, { code }); }));
   api.post('/login', slow('login', 60), wrap(req => store.together(() => door.enter(req.body))));
   api.post('/signup', slow('signup', 20), wrap(req => store.together(() => door.finish(req.body))));
   api.get('/peek/:kind/:code', slow('peek', 60), wrap(req => family.peek(req.params.kind, req.params.code)));
-  api.post('/join/:code', slow('join', 30), wrap(req => store.together(() => door.finish(req.body, req.params.code))));
+  api.post('/join/:code', slow('join', 30), wrap(req => store.together(() => (req.body?.ticket ? door.finish(req.body, req.params.code) : family.join(req.params.code, { name: req.body?.name, emoji: req.body?.emoji }))))); // with an email that was checked, or just the link
   api.get('/events-live', (req, res) => {
     const me = family.me(req.query.key); if (!me) return res.status(401).end();
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }); res.flushHeaders();
@@ -135,7 +143,7 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
     const beat = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => { clearInterval(beat); clients.delete(res); });
   });
-  api.use((req, res, next) => { req.me = family.me(req.get('x-key')); if (!req.me) return res.status(401).json({ error: 'Please sign in again with your link' }); next(); });
+  api.use((req, res, next) => { req.me = family.me(req.get('x-key')); if (!req.me) return res.status(401).json({ error: 'Please sign in again with your link' }); if (!req.me.joined) { family.arrived(req.me); req.me = family.me(req.me.key); } next(); });
   const today = req => (/^\d{4}-\d\d-\d\d$/.test(req.body?.today || '') ? req.body.today : family.today());
   api.post('/ai/command', wrap(async req => {
     const text = String(req.body?.text || '').trim(); if (!text) throw new Error('Say something first');
@@ -163,7 +171,7 @@ export function createHome(store, { tripDir = null, firstTrip = null, tripOption
     const calendar = req.method === 'POST' && /^\/calendars(\/|$)/.test(req.path); // waits for another server, so not inside one transaction
     if (req.method === 'GET' || calendar) r = await family.handle(req.me, req.method, req.path, req.body); else r = store.together(() => family.handle(req.me, req.method, req.path, req.body));
     if (r?.mail) { const { mail, ...rest } = r; r = await send(req.me, mail).then(() => ({ ...rest, ok: true, sent: true }), e => ({ ...rest, ok: true, sent: false, why: e.message })); }
-    if (req.path === '/state') r = { ...r, ai: ai.aiEnabled(), voice: voice?.can() || {} };
+    if (req.path === '/state') r = { ...r, ai: ai.aiEnabled(), mail: !!mailer, voice: voice?.can() || {} };
     return r;
   }));
   app.use('/home/api', api);

@@ -278,16 +278,24 @@ async function renderStart(app) {
     submit(async () => {
       const who = { ticket: door.ticket, name: $('#n').value, emoji, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
       if (joining && !invite) { setDoor({}); again(); throw new Error('Please open the invitation link again'); }
-      let x; try { x = joining ? await api('POST', `/join/${invite}`, who) : await api('POST', '/signup', { ...who, family: $('#fam').value }); } catch (e) { if (e.status === 403) { setDoor({ email: door.email }); again(); } throw e; }
+      let x; try { x = joining ? await api('POST', `/join/${invite}`, who) : await api('POST', '/signup', { ...who, family: $('#fam').value }); } catch (e) { if (e.status === 403 && !door.plain) { setDoor({ email: door.email }); again(); } throw e; }
       await enter(x.key); if (!joining) welcome();
     });
     return;
   }
   const { ready } = await api('GET', '/open').catch(() => ({ ready: true }));
+  const token = !DEMO && !pending && ls.get('token'), claim = token ? await api('POST', '/claim', { token }).catch(() => null) : null;
   if (ls.get(KEY) || door.step) return;
-  page(inviting ? `Join ${esc(about.family)}` : 'Trippy', about && !inviting ? `${esc(about.from)} shares “${esc(about.name)}” with you` : inviting ? 'You see the same calendar, meals and lists' : 'Calendar, meals, lists and trips for the whole family',
-    ready ? `<label for="em">Your email</label><input id="em" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120" value="${esc(door.email)}" placeholder="name@example.com"><button class="btn ember block" id="ok" style="margin-top:0.8rem">Send me a code</button><p class="muted" style="text-align:center">No password needed. The app is by invitation.</p>`
-      : `<div class="hintbox">Sign-in by email is being set up. Please come back later.</div>`);
+  const by = about && !inviting ? `${esc(about.from)} shares “${esc(about.name)}” with you` : '';
+  if (claim?.name) { // the admin of the trip on this phone starts the whole thing
+    page('Your family app', `${claim.emoji} ${esc(claim.name)}, you are the admin of the trip, so you run this app`, `<label for="fam">Name of your family</label><input id="fam" maxlength="40" placeholder="e.g. Schmitz"><button class="btn ember block" id="ok" style="margin:0.8rem 0 1rem">Start</button>`);
+    return submit(async () => { const x = await api('POST', '/claim/start', { token, family: $('#fam').value, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); await enter(x.key); welcome(); });
+  }
+  if (inviting && (!ready || door.plain)) { setDoor({ step: 'name', kind: 'join', family: about.family, plain: true }); return again(); }
+  page(inviting ? `Join ${esc(about.family)}` : 'Trippy', by || (inviting ? 'You see the same calendar, meals and lists' : 'Calendar, meals, lists and trips for the whole family'),
+    ready ? `<label for="em">Your email</label><input id="em" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120" value="${esc(door.email)}" placeholder="name@example.com"><button class="btn ember block" id="ok" style="margin-top:0.8rem">Send me a code</button>${inviting ? '<p style="text-align:center"><button type="button" class="linkbtn" id="plain">Join without email</button></p>' : '<p class="muted" style="text-align:center">No password needed. The app is by invitation.</p>'}`
+      : `<div class="hintbox"><b>You need a link.</b><br>Open the link you got from your family, or ask the person who told you about the app.</div>`);
+  $('#plain')?.addEventListener('click', () => { setDoor({ step: 'name', kind: 'join', family: about.family, plain: true }); again(); });
   if (!DEMO && !pending) $('#easy').insertAdjacentHTML('afterend', '<p style="text-align:center"><a class="linkbtn" href="/trip/1/">Join a trip with a trip code</a></p>');
   if (ready) submit(async () => { const to = $('#em').value.trim(); if (!to) return $('#em').focus(); await api('POST', '/login/code', { email: to, invite }); setDoor({ step: 'code', email: to }); again(); });
 }
@@ -319,7 +327,7 @@ async function useLink() {
   pending = { kind: l[1], code: l[2] }; about = null; ls.set('home-pending', JSON.stringify(pending));
   if (ls.get(KEY)) { if (!S) await refresh({ force: true }); usePending(); } else render();
 }
-const welcome = () => sheet(`<h2>Welcome, ${esc(S.me.name)}</h2><p class="lead">Now invite the others, by email or with a link.</p><button class="btn ember block" id="inv">${icon('userplus')} Invite the family</button>
+const welcome = () => sheet(`<h2>Welcome, ${esc(S.me.name)}</h2><p class="lead">Now invite the others with a link.</p><button class="btn ember block" id="inv">${icon('userplus')} Invite the family</button>
   <button class="btn ghost block" data-close style="margin-top:0.5rem">Later</button>`, el => { $('#inv', el).onclick = invite; });
 
 /** What to say after something that also sends a mail. */
@@ -336,24 +344,48 @@ async function inviteLink() {
   if (!code) code = (await act(() => api('POST', '/family/invite')).catch(() => ({}))).invite;
   if (code) share(`Join ${S.family.name}`, `Join our family app ${S.family.name}. The link works for 14 days.`, `${base()}#invite=${code}`);
 }
+/** Whoever opens it is signed in as this person. */
+const personalLink = (name, key, more = '') => share(`Link for ${name}`, `${name}, this is your own link to our family app${more}. Open it on your phone and keep it to yourself.`, `${base()}#me=${key}`);
 function invite() {
-  sheet(`<h2>Add to ${esc(S.family.name)}</h2><button class="btn block" id="lnk">${icon('share')} Send one link to everybody</button><p class="muted">For your family chat. Each person signs in with their own email. The link works for 14 days.</p>
-    <div class="section-title">Or add one person</div><label for="v-n">Name</label><input id="v-n" maxlength="30" autocomplete="off"><label for="v-e">Email</label><input id="v-e" type="email" autocapitalize="off" autocomplete="off" maxlength="120" placeholder="Leave empty for small children">
+  sheet(`<h2>Add to ${esc(S.family.name)}</h2><button class="btn block" id="lnk">${icon('share')} Send one link to everybody</button><p class="muted">For your family chat. Everybody opens it and types their name. The link works for 14 days.</p>
+    <div class="section-title">Or add one person</div><label for="v-n">Name</label><input id="v-n" maxlength="30" autocomplete="off"><div id="v-mail"><label for="v-e">Email</label><input id="v-e" type="email" autocapitalize="off" autocomplete="off" maxlength="120" placeholder="Leave empty to use a link"></div>
     <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Add</button></div>`, (el, close) => {
-    $('#lnk', el).onclick = inviteLink;
+    $('#lnk', el).onclick = inviteLink; if (!S.mail && !DEMO) $('#v-mail', el).hidden = true;
     $('#ok', el).onclick = async () => {
       const name = $('#v-n', el).value.trim(), to = $('#v-e', el).value.trim(); if (!name) { $('#v-n', el).focus(); return toast('What is their name?', true); }
-      const x = await act(() => api('POST', '/people', { name, email: to || null, emoji: EMOJIS.find(e => !S.people.some(p => p.emoji === e)) || EMOJIS[0] })); close(); to ? mailed(x, to) : toast(`${name} added`);
+      const x = await act(() => api('POST', '/people', { name, email: to || null, emoji: EMOJIS.find(e => !S.people.some(p => p.emoji === e)) || EMOJIS[0] })); close(); to ? mailed(x, to) : personalLink(name, (await api('POST', `/people/${x.id}/link`)).key);
     };
   });
 }
-/** Only for the owner of the app: which other families may start. */
+/** Only for the owner of the app: all families, their admins and links. What they plan stays theirs. */
 function families() {
-  sheet(`<h2>Other families</h2><p class="muted" style="margin-top:0">Whoever is on this list can start their own family here. They don’t see yours. They invite their own people, those don’t need to be on the list.</p>
-    <label for="a-e">Email</label><div class="row"><input id="a-e" class="grow" type="email" autocapitalize="off" autocomplete="off" maxlength="120" placeholder="friend@example.com"><button class="btn ember" id="a-ok" style="flex:none">Invite</button></div>
-    ${S.allowed.length ? `<div class="card" style="padding:0.25rem 0.9rem;margin-top:0.9rem">${S.allowed.map(a => `<div class="prow"><span class="grow" style="overflow-wrap:anywhere"><b>${esc(a.email)}</b><span class="muted" style="display:block">${a.started ? 'uses the app' : 'invited'}</span></span>${a.started ? icon('check') : `<button class="icon-btn2" data-un="${esc(a.email)}" aria-label="Take ${esc(a.email)} off the list">${icon('trash')}</button>`}</div>`).join('')}</div>` : ''}`, el => {
-    $('#a-ok', el).onclick = e => busy(e.currentTarget, 'Sending…', async () => { const to = $('#a-e', el).value.trim(); if (!to) return $('#a-e', el).focus(); const x = await api('POST', '/allowed', { email: to }); await refresh({ force: true }); dirty = false; families(); mailed(x, to); });
+  sheet(`<h2>All families</h2><p class="muted" style="margin-top:0">Only you see this. You manage who is in, you don’t see their calendars or lists.</p>
+    ${S.families.map(f => `<button class="lcard" data-f="${f.id}"><span class="kind-badge shop">${icon('users')}</span><span class="grow"><b>${esc(f.name)}</b><span class="muted" style="display:block">${f.people.map(p => `${p.emoji} ${esc(p.name)}${p.admin ? ' (admin)' : ''}`).join(', ')}</span></span>${icon('right')}</button>`).join('')}
+    <button class="btn ember block" id="new" style="margin-top:0.9rem">${icon('add')} New family</button>
+    ${S.mail || DEMO ? `<div class="section-title">Let a family start by email</div><div class="row"><label for="a-e" class="sr">Email</label><input id="a-e" class="grow" type="email" autocapitalize="off" autocomplete="off" maxlength="120" placeholder="friend@example.com"><button class="btn light" id="a-ok" style="flex:none">Invite</button></div>
+    ${S.allowed.length ? `<div class="card" style="padding:0.25rem 0.9rem;margin-top:0.9rem">${S.allowed.map(a => `<div class="prow"><span class="grow" style="overflow-wrap:anywhere"><b>${esc(a.email)}</b><span class="muted" style="display:block">${a.started ? 'uses the app' : 'invited'}</span></span>${a.started ? icon('check') : `<button class="icon-btn2" data-un="${esc(a.email)}" aria-label="Take ${esc(a.email)} off the list">${icon('trash')}</button>`}</div>`).join('')}</div>` : ''}` : ''}`, el => {
+    $$('[data-f]', el).forEach(b => b.onclick = () => (b.dataset.f === S.family.id ? settings() : oneFamily(b.dataset.f)));
+    $('#new', el).onclick = () => sheet(`<h2>New family</h2><label for="f-n">Name of the family</label><input id="f-n" maxlength="40" autocomplete="off"><label for="f-a">Who is their admin?</label><input id="f-a" maxlength="30" autocomplete="off" placeholder="First name"><p class="muted">You get a link for this person. With it they are in, and can invite the rest of their family.</p><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Create</button></div>`, (e2, close) => {
+      $('#ok', e2).onclick = async () => { const admin = $('#f-a', e2).value.trim(), x = await act(() => api('POST', '/families', { name: $('#f-n', e2).value, admin, emoji: EMOJIS[Math.floor(Math.random() * 12)] })); close(); oneFamily(x.id); personalLink(admin, x.key); };
+    });
+    $('#a-ok', el)?.addEventListener('click', e => busy(e.currentTarget, 'Sending…', async () => { const to = $('#a-e', el).value.trim(); if (!to) return $('#a-e', el).focus(); const x = await api('POST', '/allowed', { email: to }); await refresh({ force: true }); dirty = false; families(); mailed(x, to); }));
     $$('[data-un]', el).forEach(b => b.onclick = () => act(() => api('POST', '/allowed/remove', { email: b.dataset.un }), 'Taken off the list').then(families, () => {}));
+  });
+}
+function oneFamily(id) {
+  const f = S.families.find(x => x.id === id); if (!f) return families();
+  const again = p => p.then(() => oneFamily(id), () => {});
+  sheet(`<h2>${esc(f.name)}</h2>${f.people.map(p => `<div class="card"><div class="row"><span style="font-size:1.5rem">${p.emoji}</span><span class="grow"><b>${esc(p.name)}</b><span class="muted" style="display:block">${p.joined ? 'uses the app' : 'has not opened the link yet'}</span></span></div>
+      <div class="row wrap" style="margin-top:0.6rem"><button class="btn small ${p.joined ? 'light' : ''}" data-link="${p.id}">${icon('link')} ${p.joined ? 'New link' : 'Send link'}</button><button class="btn small light" data-adm="${p.id}" aria-pressed="${p.admin}">${p.admin ? `${icon('check')} Admin` : 'Make admin'}</button></div></div>`).join('')}
+    <button class="btn light block" id="add">${icon('userplus')} Add somebody</button><div style="height:0.8rem"></div>
+    <button class="menuitem" id="ren">${icon('edit')} Rename</button><button class="menuitem danger" id="del">${icon('trash')} Delete this family</button><button class="btn ghost block" id="all">All families</button>`, el => {
+    const person_ = x => f.people.find(p => p.id === x);
+    $$('[data-link]', el).forEach(b => b.onclick = async () => { const p = person_(b.dataset.link); if (p.joined && !(await askUser(`${p.name} is signed out on their devices. Make a new link?`, 'New link'))) return; const x = await act(() => api('POST', `/families/${id}/people/${p.id}/link`)).catch(() => null); if (x) personalLink(p.name, x.key); });
+    $$('[data-adm]', el).forEach(b => b.onclick = () => again(act(() => api('PATCH', `/families/${id}/people/${b.dataset.adm}`, { admin: !person_(b.dataset.adm).admin }))));
+    $('#add', el).onclick = () => nameSheet(`Add to ${esc(f.name)}`, 'You get a link for this person.', '', async (name, close) => { const x = await act(() => api('POST', `/families/${id}/people`, { name, emoji: EMOJIS.find(e => !f.people.some(p => p.emoji === e)) })); close(); oneFamily(id); personalLink(name.trim(), x.key); });
+    $('#ren', el).onclick = () => nameSheet('Name of the family', '', f.name, async (name, close) => { await act(() => api('PATCH', `/families/${id}`, { name })); close(); oneFamily(id); });
+    $('#del', el).onclick = async () => { if (await askUser(`Delete ${f.name} with its calendar, meals and lists? This cannot be undone.`)) await act(() => api('DELETE', `/families/${id}`), `${f.name} deleted`).then(families, () => {}); };
+    $('#all', el).onclick = families;
   });
 }
 
@@ -573,7 +605,7 @@ function settings() {
     <div style="height:0.8rem"></div>
     <button class="menuitem" id="cals">${icon('sync')} <span class="grow">Outlook and other calendars</span>${icon('right')}</button>
     <button class="menuitem" id="dev">${icon('phone')} <span class="grow">Sign-in and devices</span>${icon('right')}</button>
-    ${S.me.owner ? `<button class="menuitem" id="oth">${icon('share')} <span class="grow">Other families</span>${icon('right')}</button>` : ''}
+    ${S.me.owner ? `<button class="menuitem" id="oth">${icon('share')} <span class="grow">All families</span>${icon('right')}</button>` : ''}
     ${S.me.admin ? `<button class="menuitem" id="fam">${icon('edit')} <span class="grow">Rename the family</span></button>` : ''}
     ${toggle('t-easy', isEasy(), 'Easy view on this phone', 'Large text, strong contrast, read aloud')}`, el => {
     $$('[data-person]', el).forEach(b => b.onclick = () => personSheet(b.dataset.person));
@@ -584,16 +616,17 @@ function settings() {
   });
 }
 function devices() {
-  sheet(`<h2>Sign-in and devices</h2>${S.me.email ? `<p class="lead">You sign in with <b>${esc(S.me.email)}</b>. On another phone or computer, open ${esc(base().replace('https://', ''))} and use the same email.</p>` : `<p class="lead">You came in with a personal link. Add your email, then you can sign in anywhere.</p>`}
-    <button class="menuitem" id="ch">${icon('edit')} <span class="grow">${S.me.email ? 'Change my email' : 'Add my email'}</span></button><button class="menuitem" id="out">${icon('phone')} <span class="grow">Sign out on this device</span></button><button class="menuitem danger" id="all">${icon('lock')} <span>Sign out all my other devices<span class="muted" style="display:block">If a phone is lost. Your calendar link for Outlook changes too.</span></span></button>`, el => {
-    $('#ch', el).onclick = () => sheet(`<h2>Your email</h2><label for="y-e">New email</label><input id="y-e" type="email" autocapitalize="off" autocomplete="email" maxlength="120"><div id="y-c" hidden><label for="y-k">Code from the mail</label><input id="y-k" class="codebox" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Send code</button></div>`, (e2, close) => {
+  sheet(`<h2>Sign-in and devices</h2>${S.me.email ? `<p class="lead">You sign in with <b>${esc(S.me.email)}</b>. On another phone or computer, open ${esc(base().replace('https://', ''))} and use the same email.</p>` : `<p class="lead">You came in with a personal link.${S.mail || DEMO ? ' Add your email, then you can sign in anywhere.' : ' It also works on your other phone or computer. Keep it to yourself.'}</p><button class="btn block" id="own" style="margin-bottom:0.8rem">${icon('link')} My own link</button>`}
+    ${S.mail || DEMO ? `<button class="menuitem" id="ch">${icon('edit')} <span class="grow">${S.me.email ? 'Change my email' : 'Add my email'}</span></button>` : ''}<button class="menuitem" id="out">${icon('phone')} <span class="grow">Sign out on this device</span></button><button class="menuitem danger" id="all">${icon('lock')} <span>Sign out all my other devices<span class="muted" style="display:block">If a phone is lost. Your calendar link for Outlook changes too.</span></span></button>`, el => {
+    $('#own', el)?.addEventListener('click', async () => { const { key } = await api('GET', '/me/key'); share('Your own link', 'Open this on your other phone or computer. Keep it to yourself.', `${base()}#me=${key}`); });
+    if ($('#ch', el)) $('#ch', el).onclick = () => sheet(`<h2>Your email</h2><label for="y-e">New email</label><input id="y-e" type="email" autocapitalize="off" autocomplete="email" maxlength="120"><div id="y-c" hidden><label for="y-k">Code from the mail</label><input id="y-k" class="codebox" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ember" id="ok">Send code</button></div>`, (e2, close) => {
       let sent = null; $('#ok', e2).onclick = async () => {
         try { if (!sent) { const to = $('#y-e', e2).value.trim(); await api('POST', '/me/email', { email: to }); sent = to; $('#y-e', e2).disabled = true; $('#y-c', e2).hidden = false; $('#y-k', e2).focus(); $('#ok', e2).textContent = 'Save'; return; }
           await api('POST', '/me/email/confirm', { email: sent, code: $('#y-k', e2).value }); } catch (x) { return toast(x.message, true); }
         await refresh({ force: true }); close(); toast('Saved');
       };
     });
-    $('#out', el).onclick = async () => { if (await askUser(S.me.email ? 'Sign out here?' : 'Without an email you need a new link from your family admin to come back.', 'Sign out')) signOut(); };
+    $('#out', el).onclick = async () => { if (await askUser(S.me.email ? 'Sign out here?' : 'Without an email you need your own link to come back. Save it first (My own link).', 'Sign out')) signOut(); };
     $('#all', el).onclick = async () => { if (!(await askUser('Sign out everywhere except here?', 'Sign out'))) return; const x = await api('POST', '/me/renew').catch(e => toast(e.message, true)); if (x?.key) { ls.set(KEY, x.key); await refresh({ force: true }); connect(); toast('Only this device is signed in now'); } };
   });
 }
@@ -607,13 +640,13 @@ function personSheet(id) {
     });
   }
   sheet(`<h2>${p.emoji} ${esc(p.name)}</h2>${p.email ? `<p class="muted" style="margin-top:0">${esc(p.email)}${p.joined ? '' : ', invited'}</p>` : ''}${toggle('adm', p.admin, 'Family admin', 'Can invite and remove people and manage the family’s lists')}
-    <div style="height:0.6rem"></div>${p.email ? (p.joined ? '' : `<button class="menuitem" id="ml">${icon('refresh')} <span>Send the invitation again</span></button>`) : `<button class="menuitem" id="ml">${icon('edit')} <span>Add an email<span class="muted" style="display:block">To sign in with a code</span></span></button>`}<button class="menuitem" id="lnk">${icon('link')} <span>Make a personal link<span class="muted" style="display:block">Signs in without email, for children. ${p.joined ? 'Signs out their other devices.' : ''}</span></span></button><button class="menuitem danger" id="rm">${icon('trash')} Remove from the family</button>`, el => {
+    <div style="height:0.6rem"></div>${!S.mail && !DEMO ? '' : p.email ? (p.joined ? '' : `<button class="menuitem" id="ml">${icon('refresh')} <span>Send the invitation again</span></button>`) : `<button class="menuitem" id="ml">${icon('edit')} <span>Add an email<span class="muted" style="display:block">To sign in with a code</span></span></button>`}<button class="menuitem" id="lnk">${icon('link')} <span>Make a personal link<span class="muted" style="display:block">Signs in without email, for children. ${p.joined ? 'Signs out their other devices.' : ''}</span></span></button><button class="menuitem danger" id="rm">${icon('trash')} Remove from the family</button>`, el => {
     $('#adm', el).onclick = () => act(() => api('PATCH', `/people/${id}`, { admin: !p.admin })).then(() => personSheet(id), () => {});
     $('#ml', el)?.addEventListener('click', async () => {
       if (p.email) return act(() => api('POST', `/people/${id}/mail`)).then(x => mailed(x, p.email), () => {});
       nameSheet(`Email of ${esc(p.name)}`, 'They get a mail that explains how to sign in.', '', async (v, close) => { const x = await act(() => api('POST', `/people/${id}/mail`, { email: v })); close(); mailed(x, v.trim()); }, 'Email', 'email');
     });
-    $('#lnk', el).onclick = async () => { if (p.joined && !(await askUser(`${p.name} is signed out on their devices. Make a new link?`, 'New link'))) return; const r = await act(() => api('POST', `/people/${id}/link`)).catch(() => null); if (r) share(`Link for ${p.name}`, `${p.name}, this is your own link to our family app. Keep it to yourself.`, `${base()}#me=${r.key}`); };
+    $('#lnk', el).onclick = async () => { if (p.joined && !(await askUser(`${p.name} is signed out on their devices. Make a new link?`, 'New link'))) return; const r = await act(() => api('POST', `/people/${id}/link`)).catch(() => null); if (r) personalLink(p.name, r.key); };
     $('#rm', el).onclick = async () => { if (await askUser(`Remove ${p.name}? Their private lists are deleted, the family’s stay.`, 'Remove')) await act(() => api('DELETE', `/people/${id}`), `${p.name} removed`).then(settings, () => {}); };
   });
 }
